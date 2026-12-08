@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herbert's Wangs · League Hub</title>
+  <meta name="description" content="Standings, matchups, rosters, transactions, playoff odds and analytics for the Herbert's Wangs dynasty league on Sleeper.">
+  <meta name="theme-color" content="#0f1115">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍗</text></svg>">
+  <link rel="preconnect" href="https://api.sleeper.app">
+  <link rel="preconnect" href="https://sleepercdn.com">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" id="brand" href="#/standings"><div><div class="eyebrow">Dynasty League Hub</div><h1>Herbert's Wangs</h1><div class="sub">Loading from Sleeper…</div></div></a>
+      <div class="top-actions">
+        <label class="sr-only" for="season-select">Season</label>
+        <select id="season-select" title="Season"></select>
+        <button id="refresh" type="button" title="Reload live data from Sleeper">↻ Refresh</button>
+      </div>
+    </div>
+    <nav id="nav" aria-label="Sections"></nav>
+  </header>
+  <main id="content"><div class="loading"><span class="spinner"></span>Loading league from Sleeper…</div></main>
+  <footer><span id="updated"></span> · Data: Sleeper API, RotoWire projections · Not affiliated with Sleeper</footer>
+  <dialog id="player-dialog" aria-label="Player details"><button class="dlg-close" aria-label="Close">✕</button><div class="dlg-body"></div></dialog>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
