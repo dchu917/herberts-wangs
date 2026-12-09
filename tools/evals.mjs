@@ -81,6 +81,10 @@ const TEND = arg('tend', 'prev');
 const EQUITY = Number(arg('equity', EQUITY_W));
 // --props 0..1: how far a player's numbers move toward what his closing prop lines say (default: the site's PROP_W)
 const PROPW = Number(arg('props', PROP_W));
+// --minproj: only players Sleeper projects for at least this many points are scored (default 5). --dumprecs file: every scored player-week.
+const MINPROJ = Number(arg('minproj', 5));
+// Sleeper's projection against the simulation as a single-number prediction: every player Sleeper projected for at least this
+const VS_MIN = 0.5, vsRecs = [];
 // --hist / --line: how far each team's scoring moves from what the projections imply toward its own
 // scoring history and toward the closing line (defaults: the site's weights)
 const WH = Number(arg('hist', W_HIST)), WL = Number(arg('line', W_LINE)), WHA = Number(arg('histalone', process.argv.includes('--hist') ? WH : W_HIST_ALONE));
@@ -122,16 +126,17 @@ for (let w = FROM; w <= TO; w++) {
     const N = out.trials;
     out.players.forEach((p, i) => {
       const sp = sleeperPts.get(p.pid) ?? p.projPts;
-      if (p.generic || !p.pid || sp < 5) return;
-      const a = actual.get(p.pid);
-      if (variant === MAIN) { avail.n++; if (!a) avail.dnp++; let s = 0; for (let t = 0; t < N; t++) if (out.fl[i * N + t] === 1) s++; avail.simSit += s / N; }
+      if (p.generic || !p.pid || sp < Math.min(MINPROJ, VS_MIN)) return;
+      const a = actual.get(p.pid), scored = sp >= MINPROJ;
+      if (variant === MAIN && scored) { avail.n++; if (!a) avail.dnp++; let s = 0; for (let t = 0; t < N; t++) if (out.fl[i * N + t] === 1) s++; avail.simSit += s / N; }
       if (!a) return;
       const v = []; for (let t = 0; t < N; t++) if (out.fl[i * N + t] !== 1) v.push(out.pts[i * N + t]);
       v.sort((x, y) => x - y);
       const act = scorePts(a), q = (f) => v[Math.min(v.length - 1, Math.floor(f * (v.length - 1)))];
       let below = 0; while (below < v.length && v[below] < act) below++;
       const m = mean(v), sdv = Math.sqrt(mean(v.map((x) => (x - m) ** 2)));
-      recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, proj: sp, act, pit: below / v.length, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
+      if (variant === MAIN && sp >= VS_MIN) vsRecs.push({ w, pos: p.pos, proj: sp, act, m, med: q(0.5) });
+      if (scored) recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, team: p.team, hasProp: !!propLines?.get(p.pid), proj: sp, act, pit: below / v.length, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
     });
     if (variant !== MAIN) continue;
     const idxOf = new Map(); out.players.forEach((p, i) => { if (p.pid) idxOf.set(p.pid, i); });
@@ -181,6 +186,7 @@ function scorePlayers(rs) {
 const players = Object.fromEntries(VARIANTS.map((v) => [v, scorePlayers(recs[v])]));
 const mainKey = MAIN;
 const labels = Object.fromEntries(MARKETS.map((m) => [m.key, m.label]));
+if (arg('dumprecs', null)) fs.writeFileSync(arg('dumprecs'), JSON.stringify(recs[MAIN]));
 const props = summarizeProps(propRows, labels);
 if (arg('dumpprops', null)) fs.writeFileSync(arg('dumpprops'), JSON.stringify(propRows.map(({ w, pid, pos, market, line, med, mean: mn, actual }) => ({ w, pid, pos, market, line, med, mean: mn, actual }))));
 for (const m of props.markets) { const a = propRows.filter((r) => r.market === m.market && r.in80 != null); m.in80 = mean(a.map((r) => r.in80)); m.in50 = mean(a.map((r) => r.in50)); }
@@ -231,8 +237,24 @@ const perTeamGame = Object.fromEntries(Object.entries(rates).filter(([k]) => k !
 // the same rates in real games this season (ESPN team totals), for the three ESPN publishes
 const realTeams = Object.values(parseByTeam(await cached(tendencyUrl(SEASON), { fresh: true }) || {})), rg = realTeams.reduce((a, t) => a + t.games, 0);
 const perTeamGameReal = rg ? { GO: r3(realTeams.reduce((a, t) => a + t.go, 0) / rg), PUNT: r3(realTeams.reduce((a, t) => a + t.punt, 0) / rg), FGA: r3(realTeams.reduce((a, t) => a + t.fga, 0) / rg) } : null;
+// ---- Sleeper's own projection against the simulation's average, as predictions of the real score.
+// miss = average absolute difference from the real score, in fantasy points. bias = real minus predicted.
+const vsGrp = (rs) => {
+  if (!rs.length) return null;
+  const d = rs.map((r) => Math.abs(r.proj - r.act) - Math.abs(r.m - r.act)), md = mean(d);
+  return { n: rs.length, sleeper: r3(mean(rs.map((r) => Math.abs(r.proj - r.act)))), sim: r3(mean(rs.map((r) => Math.abs(r.m - r.act)))), simMed: r3(mean(rs.map((r) => Math.abs(r.med - r.act)))),
+    closer: r3(mean(rs.map((r) => (Math.abs(r.m - r.act) < Math.abs(r.proj - r.act) ? 1 : 0)))), biasSleeper: r3(mean(rs.map((r) => r.act - r.proj))), biasSim: r3(mean(rs.map((r) => r.act - r.m))),
+    se: r3(Math.sqrt(mean(d.map((x) => (x - md) ** 2)) / Math.max(1, rs.length - 1))) };
+};
+const vs5 = vsRecs.filter((r) => r.proj >= 5);
+const vsSleeper = vsRecs.length ? {
+  min: VS_MIN, all: vsGrp(vsRecs), starters: vsGrp(vs5), bench: vsGrp(vsRecs.filter((r) => r.proj < 5)),
+  pos: Object.fromEntries(['QB', 'RB', 'WR', 'TE'].map((k) => [k, vsGrp(vs5.filter((r) => r.pos === k))])),
+  weeks: [...new Set(vs5.map((r) => r.w))].sort((a, b) => a - b).map((w) => ({ w, ...vsGrp(vs5.filter((r) => r.w === w)) })),
+} : null;
+if (vsSleeper) console.log(`vs Sleeper (5+): miss sleeper ${vsSleeper.starters.sleeper} sim ${vsSleeper.starters.sim} median ${vsSleeper.starters.simMed} closer ${vsSleeper.starters.closer} | all n=${vsSleeper.all.n}: ${vsSleeper.all.sleeper} vs ${vsSleeper.all.sim}`);
 const result = {
-  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, propW: PROPW, wHist: WH, wLine: WL,
+  vsSleeper, winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, propW: PROPW, wHist: WH, wLine: WL,
   season: SEASON, from: FROM, to: TO, trials: TRIALS, k: K, at: new Date().toISOString(),
   players, props: { ...props, markets: props.markets.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? r3(v) : v]))), brier: r3(props.brier), leanRight: r3(props.leanRight), pOver: r3(props.pOver), near: r3(props.near) },
   games: gamesOut, availability: { n: avail.n, didNotPlay: r3(avail.dnp / Math.max(1, avail.n)), simulated: r3(avail.simSit / Math.max(1, avail.n)) },

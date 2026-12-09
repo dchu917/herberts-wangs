@@ -371,6 +371,29 @@ function barsSvg(vals, { ref, labels, W = 300, H = 150, fmt = (v) => `${(v * 100
     <line x1="${m.l}" x2="${W - m.r}" y1="${Y(ref).toFixed(1)}" y2="${Y(ref).toFixed(1)}" stroke="var(--text-2)" stroke-dasharray="4 3"/><text class="axis" x="${W - m.r}" y="${(Y(ref) - 4).toFixed(1)}" text-anchor="end">perfect: ${fmt(ref)}</text>
     <line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}"/><text class="axis" x="${m.l}" y="${H - 7}">lowest tenth of sims</text><text class="axis" x="${W - m.r}" y="${H - 7}" text-anchor="end">highest tenth</text></svg>`;
 }
+// One bar per week: how much closer the simulation's average was to real scores than Sleeper's projection.
+// Above the zero line the simulation was closer, below it Sleeper was.
+function gainBarsSvg(weeks, { W = 300, H = 150 } = {}) {
+  const m = { l: 34, r: 8, t: 12, b: 24 }, v = weeks.map((x) => x.sleeper - x.sim), hi = Math.max(0.1, ...v) * 1.12, lo = Math.min(0, ...v) * 1.12 - 0.02;
+  const bw = (W - m.l - m.r) / weeks.length, Y = (x) => m.t + ((hi - x) / (hi - lo)) * (H - m.t - m.b), step = hi > 0.24 ? 0.1 : 0.05;
+  let grid = '';
+  for (let t = step; t < hi; t += step) grid += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}"/><text class="axis" x="${m.l - 5}" y="${(Y(t) + 4).toFixed(1)}" text-anchor="end">+${t.toFixed(2)}</text>`;
+  const bars = weeks.map((x, i) => { const d = v[i], y0 = Y(0), y1 = Y(d), cx = m.l + i * bw + bw / 2;
+    return `<g data-tip="${esc(`<div class="tip-title">Week ${x.w}</div><div class="tip-row">Sleeper's average miss<b>${x.sleeper.toFixed(2)}</b></div><div class="tip-row">Simulation's average miss<b>${x.sim.toFixed(2)}</b></div><div class="tip-row">Simulation closer on<b>${pct(x.closer)}</b></div><div class="tip-row">Player-games<b>${x.n}</b></div>`)}"><rect x="${(m.l + i * bw).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${H - m.t - m.b}" fill="transparent"/><rect x="${(m.l + i * bw + 1).toFixed(1)}" y="${Math.min(y0, y1).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(1, Math.abs(y1 - y0)).toFixed(1)}" rx="${Math.min(3, Math.abs(y1 - y0) / 2).toFixed(1)}" fill="var(--s1)"/>${weeks.length <= 14 || x.w % 2 === 1 ? `<text class="axis" x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle">${x.w}</text>` : ''}</g>`; }).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="How much closer the simulation was than Sleeper's projection, by week">${grid}${bars}<line x1="${m.l}" x2="${W - m.r}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--text-2)"/><text class="axis" x="${m.l - 5}" y="${(Y(0) + 4).toFixed(1)}" text-anchor="end">0</text></svg>`;
+}
+function vsSleeperBlock(vs) {
+  if (!vs?.starters) return '';
+  const row = (label, x) => (x ? `<tr><td>${label}</td><td class="num">${x.n.toLocaleString()}</td><td class="num">${x.sleeper.toFixed(2)}</td><td class="num"><b>${x.sim.toFixed(2)}</b></td><td class="num">${x.simMed.toFixed(2)}</td><td class="num">${pct(x.closer, 1)}</td><td class="num">${signed(x.biasSleeper, 2)}</td><td class="num">${signed(x.biasSim, 2)}</td></tr>` : '');
+  const st = vs.starters, wins = vs.weeks.filter((x) => x.sleeper - x.sim > 0.005).length, losses = vs.weeks.filter((x) => x.sim - x.sleeper > 0.005).length, gain = st.sleeper - st.sim;
+  return `<div class="grid-2">
+      <div><h3 class="ws-sub">Sleeper's projection against the simulation, as a single guess at the real score</h3><div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th class="num">Player-games</th><th class="num" title="Average distance between Sleeper's projection and the real score, in fantasy points">Sleeper miss</th><th class="num" title="Average distance between the simulation's average and the real score">Sim miss</th><th class="num" title="The same, using the simulation's middle outcome instead of its average">Sim middle</th><th class="num" title="Share of player-games where the simulation's average was the closer of the two">Sim closer</th><th class="num" title="Real score minus Sleeper's projection, on average">Sleeper bias</th><th class="num" title="Real score minus the simulation's average">Sim bias</th></tr></thead><tbody>
+        ${row('Projected 5+ points', st)}${['QB', 'RB', 'WR', 'TE'].map((k) => row(posBadge(k), vs.pos[k])).join('')}${row('Projected under 5', vs.bench)}${row('Everyone projected', vs.all)}</tbody></table></div>
+        <p class="foot muted">Each finished week is rerun knowing only what was known before kickoff, and both numbers are compared with what the player really scored. Misses are in fantasy points, lower is better. The simulation's average missed by ${gain >= 0 ? `${gain.toFixed(2)} less than` : `${(-gain).toFixed(2)} more than`} Sleeper's projection (${pct(Math.abs(gain) / st.sleeper, 1)}), with an uncertainty of about ±${(2 * st.se).toFixed(2)}. It starts from Sleeper's projection, so a small gap is expected. Position rows count players projected for 5+ points; players who did not play are left out.</p></div>
+      <div><h3 class="ws-sub">How much closer the simulation was, week by week</h3>${gainBarsSvg(vs.weeks)}
+        <p class="foot muted">Sleeper's average miss minus the simulation's, players projected for 5+ points. Bars above zero are weeks the simulation was closer: ${wins} of ${vs.weeks.length}${losses ? `, with Sleeper closer in ${losses}` : ''}. One week is about ${Math.round(st.n / vs.weeks.length)} player-games, so single weeks are noisy.</p></div>
+    </div>`;
+}
 function reliabilitySvg(bins, { W = 300, H = 150 } = {}) {
   const m = { l: 34, r: 10, t: 10, b: 34 }, lo = 0.15, hi = 0.85, X = (v) => m.l + ((v - lo) / (hi - lo)) * (W - m.l - m.r), Y = (v) => H - m.b - ((v - lo) / (hi - lo)) * (H - m.t - m.b);
   const pts = bins.filter((b) => b.n >= 20 && b.sim != null);
@@ -390,9 +413,11 @@ function backtestBlock(bt) {
       <div class="tile"><div class="tile-k">Inside the 80% range</div><div class="tile-v">${pct(P0.all.in80, 1)}</div><div class="tile-s">of ${P0.all.n.toLocaleString()} real player scores (80% is perfect)</div></div>
       <div class="tile"><div class="tile-k">Inside the 50% range</div><div class="tile-v">${pct(P0.all.in50, 1)}</div><div class="tile-s">50% is perfect</div></div>
       <div class="tile"><div class="tile-k">Prop lines</div><div class="tile-v">${pr.n.toLocaleString()}</div><div class="tile-s">sim over ${pct(pr.pOver, 1)} on average · overs actually hit ${pct(pr.lineOverRate, 1)}</div></div>
+      ${bt.vsSleeper?.starters ? `<div class="tile"><div class="tile-k">Average miss · sim against Sleeper</div><div class="tile-v">${bt.vsSleeper.starters.sim.toFixed(2)}</div><div class="tile-s">Sleeper's projection ${bt.vsSleeper.starters.sleeper.toFixed(2)} · fantasy points, lower is better · sim closer on ${pct(bt.vsSleeper.starters.closer)}</div></div>` : ''}
       ${wn ? `<div class="tile"><div class="tile-k">Game winners · Brier score</div><div class="tile-v">${wn.brier.toFixed(3)}</div><div class="tile-s">betting line ${wn.brierLine.toFixed(3)} · coin flip 0.250 · ${wn.n} real games (lower is better)</div></div>` : ''}
       ${g ? `<div class="tile"><div class="tile-k">Game totals</div><div class="tile-v">${signed(g.simTotal - g.lineTotal, 1)} pts</div><div class="tile-s">sim ${fmt1(g.simTotal)} · lines ${fmt1(g.lineTotal)} · actual ${fmt1(g.actTotal)} over ${g.n} games</div></div>` : ''}
     </div>
+    ${vsSleeperBlock(bt.vsSleeper)}
     <div class="grid-2">
       <div><h3 class="ws-sub">Where real scores landed in the simulated range</h3>${barsSvg(P0.pitHist, { ref: 0.1, labels: tens })}
         <p class="foot muted">If the ranges are the right width, real scores land in each tenth of the simulations equally often. Too many in the outer bars would mean the ranges are too narrow.</p></div>

@@ -1,4 +1,224 @@
 {
+ "vsSleeper": {
+  "min": 0.5,
+  "all": {
+   "n": 4003,
+   "sleeper": 4.361,
+   "sim": 4.304,
+   "simMed": 4.151,
+   "closer": 0.522,
+   "biasSleeper": -0.1,
+   "biasSim": -0.014,
+   "se": 0.015
+  },
+  "starters": {
+   "n": 2416,
+   "sleeper": 5.568,
+   "sim": 5.48,
+   "simMed": 5.376,
+   "closer": 0.528,
+   "biasSleeper": -0.342,
+   "biasSim": -0.098,
+   "se": 0.023
+  },
+  "bench": {
+   "n": 1587,
+   "sleeper": 2.522,
+   "sim": 2.513,
+   "simMed": 2.286,
+   "closer": 0.512,
+   "biasSleeper": 0.268,
+   "biasSim": 0.114,
+   "se": 0.016
+  },
+  "pos": {
+   "QB": {
+    "n": 384,
+    "sleeper": 6.121,
+    "sim": 6.099,
+    "simMed": 6.092,
+    "closer": 0.51,
+    "biasSleeper": -0.219,
+    "biasSim": -0.07,
+    "se": 0.061
+   },
+   "RB": {
+    "n": 665,
+    "sleeper": 5.435,
+    "sim": 5.307,
+    "simMed": 5.162,
+    "closer": 0.538,
+    "biasSleeper": -0.224,
+    "biasSim": -0.234,
+    "se": 0.04
+   },
+   "WR": {
+    "n": 955,
+    "sleeper": 5.623,
+    "sim": 5.576,
+    "simMed": 5.476,
+    "closer": 0.515,
+    "biasSleeper": -0.251,
+    "biasSim": -0.033,
+    "se": 0.035
+   },
+   "TE": {
+    "n": 412,
+    "sleeper": 5.142,
+    "sim": 4.959,
+    "simMed": 4.825,
+    "closer": 0.558,
+    "biasSleeper": -0.858,
+    "biasSim": -0.056,
+    "se": 0.058
+   }
+  },
+  "weeks": [
+   {
+    "w": 1,
+    "n": 200,
+    "sleeper": 6.033,
+    "sim": 5.793,
+    "simMed": 5.574,
+    "closer": 0.585,
+    "biasSleeper": -0.404,
+    "biasSim": -0.061,
+    "se": 0.07
+   },
+   {
+    "w": 2,
+    "n": 201,
+    "sleeper": 5.59,
+    "sim": 5.481,
+    "simMed": 5.251,
+    "closer": 0.493,
+    "biasSleeper": -0.647,
+    "biasSim": -0.456,
+    "se": 0.078
+   },
+   {
+    "w": 3,
+    "n": 198,
+    "sleeper": 5.494,
+    "sim": 5.495,
+    "simMed": 5.357,
+    "closer": 0.52,
+    "biasSleeper": 0.006,
+    "biasSim": 0.257,
+    "se": 0.072
+   },
+   {
+    "w": 4,
+    "n": 194,
+    "sleeper": 5.539,
+    "sim": 5.504,
+    "simMed": 5.538,
+    "closer": 0.505,
+    "biasSleeper": 0.143,
+    "biasSim": 0.23,
+    "se": 0.072
+   },
+   {
+    "w": 5,
+    "n": 190,
+    "sleeper": 5.815,
+    "sim": 5.787,
+    "simMed": 5.754,
+    "closer": 0.521,
+    "biasSleeper": 0.159,
+    "biasSim": 0.322,
+    "se": 0.075
+   },
+   {
+    "w": 6,
+    "n": 170,
+    "sleeper": 5.335,
+    "sim": 5.159,
+    "simMed": 4.96,
+    "closer": 0.541,
+    "biasSleeper": -0.677,
+    "biasSim": -0.52,
+    "se": 0.089
+   },
+   {
+    "w": 7,
+    "n": 175,
+    "sleeper": 5.394,
+    "sim": 5.333,
+    "simMed": 5.315,
+    "closer": 0.491,
+    "biasSleeper": -0.129,
+    "biasSim": -0.022,
+    "se": 0.082
+   },
+   {
+    "w": 8,
+    "n": 172,
+    "sleeper": 5.741,
+    "sim": 5.689,
+    "simMed": 5.72,
+    "closer": 0.506,
+    "biasSleeper": -0.309,
+    "biasSim": -0.014,
+    "se": 0.082
+   },
+   {
+    "w": 9,
+    "n": 181,
+    "sleeper": 5.383,
+    "sim": 5.207,
+    "simMed": 5.021,
+    "closer": 0.552,
+    "biasSleeper": -1.156,
+    "biasSim": -0.828,
+    "se": 0.087
+   },
+   {
+    "w": 10,
+    "n": 188,
+    "sleeper": 5.96,
+    "sim": 5.861,
+    "simMed": 5.78,
+    "closer": 0.564,
+    "biasSleeper": 0.057,
+    "biasSim": 0.282,
+    "se": 0.079
+   },
+   {
+    "w": 11,
+    "n": 165,
+    "sleeper": 4.975,
+    "sim": 4.864,
+    "simMed": 4.782,
+    "closer": 0.545,
+    "biasSleeper": -0.75,
+    "biasSim": -0.403,
+    "se": 0.101
+   },
+   {
+    "w": 12,
+    "n": 203,
+    "sleeper": 5.554,
+    "sim": 5.554,
+    "simMed": 5.542,
+    "closer": 0.488,
+    "biasSleeper": -0.208,
+    "biasSim": 0.121,
+    "se": 0.083
+   },
+   {
+    "w": 13,
+    "n": 179,
+    "sleeper": 5.443,
+    "sim": 5.365,
+    "simMed": 5.165,
+    "closer": 0.559,
+    "biasSleeper": -0.67,
+    "biasSim": -0.319,
+    "se": 0.09
+   }
+  ]
+ },
  "winners": {
   "n": 193,
   "brier": 0.212,
@@ -102,7 +322,7 @@
  "to": 13,
  "trials": 1000,
  "k": 1.05,
- "at": "2026-12-09T06:34:19.002Z",
+ "at": "2026-12-09T08:17:28.095Z",
  "players": {
   "site": {
    "all": {
