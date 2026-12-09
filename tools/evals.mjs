@@ -19,9 +19,10 @@ import { fileURLToPath } from 'url';
 import { runSim, MARKETS, marketDist } from '../js/simcore.js';
 import { TC, NTC } from '../js/pbp.js';
 import { tendencyUrl, parseByTeam, goTendencies } from '../js/tendencies.js';
-import { buildEquity, applyEquity } from '../js/equity.js';
+import { buildEquity, applyEquity, EQUITY_W } from '../js/equity.js';
 import { buildVolModel, targetCv, spreadMult, outProb, SPREAD_K } from '../js/volatility.js';
 import { loadWeekMarket, loadEvents, matchAthletes, summarizeProps, MEDIAN_MARKETS } from '../js/props.js';
+import { PROP_W, linesByPlayer, applyProps } from '../js/propcal.js';
 import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from '../js/gamepriors.js';
 import { CONFIG } from '../js/config.js';
 
@@ -76,15 +77,19 @@ const MAIN = VARIANTS[0];
 // (the site also folds in the current season to date). --tend none switches them off.
 const TEND = arg('tend', 'prev');
 // --equity 0..1: how much of each player's share of targets, carries and red-zone work comes from his
-// history on the team rather than his projection (1 = the site's setting, 0 = projections only)
-const EQUITY = Number(arg('equity', 1));
+// history on the team rather than his projection (1 = history only, 0 = projections only; default: the site's EQUITY_W)
+const EQUITY = Number(arg('equity', EQUITY_W));
+// --props 0..1: how far a player's numbers move toward what his closing prop lines say (default: the site's PROP_W)
+const PROPW = Number(arg('props', PROP_W));
 // --hist / --line: how far each team's scoring moves from what the projections imply toward its own
 // scoring history and toward the closing line (defaults: the site's weights)
 const WH = Number(arg('hist', W_HIST)), WL = Number(arg('line', W_LINE)), WHA = Number(arg('histalone', process.argv.includes('--hist') ? WH : W_HIST_ALONE));
 const scoreWeeks = {};
 const scoresOf = async (season, w) => (scoreWeeks[`${season}:${w}`] ||= (await loadEvents(season, w, (u) => cached(u)).catch(() => [])).filter((e) => e.state === 'post'));
 const prevScores = WH || WHA ? await Promise.all(Array.from({ length: 18 }, (_, i) => scoresOf(Number(SEASON) - 1, i + 1))) : [];
-const equityFor = (w) => buildEquity(Array.from({ length: w - 1 }, (_, i) => stats[`${SEASON}:${i + 1}`] || []), Array.from({ length: 18 }, (_, i) => stats[`${Number(SEASON) - 1}:${i + 1}`] || []));
+// --eqmodel ctx|raw: shares that know which teammates played (the site's) or plain average shares. --eqdecay: weight of each week further back.
+const EQMODEL = arg('eqmodel', 'ctx'), EQDECAY = arg('eqdecay', null);
+const equityFor = (w) => buildEquity(Array.from({ length: w - 1 }, (_, i) => stats[`${SEASON}:${i + 1}`] || []), Array.from({ length: 18 }, (_, i) => stats[`${Number(SEASON) - 1}:${i + 1}`] || []), { model: EQMODEL, ...(EQDECAY ? { decay: Number(EQDECAY) } : {}) });
 const prevTeams = TEND === 'none' ? null : await cached(tendencyUrl(Number(SEASON) - 1));
 const tend = prevTeams ? goTendencies(null, parseByTeam(prevTeams), { prevW: 1, level: false }) : {};
 const recs = Object.fromEntries(VARIANTS.map((v) => [v, []])), propRows = [], gameRows = [], avail = { n: 0, dnp: 0, simSit: 0 };
@@ -104,6 +109,7 @@ for (let w = FROM; w <= TO; w++) {
   });
   const espnToPid = matchAthletes(market.athletes, sleeperPlayers);
   const eqW = EQUITY ? equityFor(w) : null;
+  const propLines = PROPW ? linesByPlayer(market.props, espnToPid) : null;
   const sleeperPts = new Map((proj || []).map((r) => [r.player_id, scorePts(r.stats)])); // Sleeper's own number, whatever the shares do
   for (const variant of VARIANTS) {
     const rows = (proj || []).filter((r) => r.team && POS.has(r.player?.position)).map((r) => {
@@ -112,7 +118,7 @@ for (let w = FROM; w <= TO; w++) {
       return { pid: r.player_id, pos, name: `${r.player.first_name} ${r.player.last_name}`, team: r.team, s: r.stats || {}, cvT: kind === 'curve' ? targetCv(model, pos, pts, r.player_id, Number(kk) || 1) : 0,
         vol: kind === 'site' ? spreadMult(model, r.player_id, k) : kind === 'wide' ? k : 1, out: outProb(pos, null, 0, { known: true }) };
     });
-    const out = runSim({ games, rows: applyEquity(rows, eqW, { weight: EQUITY }), scoring, tend, forecasts: {}, trials: TRIALS, seed: 1000 + w * 7919, vegasW: 0 });
+    const out = runSim({ games, rows: applyProps(applyEquity(rows, eqW, { weight: EQUITY }), propLines, { weight: PROPW }), scoring, tend, forecasts: {}, trials: TRIALS, seed: 1000 + w * 7919 + Number(arg('seed', 0)) * 104729, vegasW: 0 });
     const N = out.trials;
     out.players.forEach((p, i) => {
       const sp = sleeperPts.get(p.pid) ?? p.projPts;
@@ -134,7 +140,7 @@ for (let w = FROM; w <= TO; w++) {
       const d = marketDist(out.hist, out.nAct, i, pr.market), a = actual.get(pid); if (!d) continue;
       const mk = MARKETS.find((x) => x.key === pr.market);
       const act = a ? mk.st.reduce((x, k) => x + (a[k] || 0), 0) : null;
-      propRows.push({ w, pid, name: out.players[i].name, pos: out.players[i].pos, market: pr.market, line: pr.line, pOver: d.over(pr.line), med: d.quantile(0.5), actual: act,
+      propRows.push({ w, pid, name: out.players[i].name, pos: out.players[i].pos, market: pr.market, line: pr.line, pOver: d.over(pr.line), med: d.quantile(0.5), mean: d.mean(), actual: act,
         in80: act == null ? null : act >= d.quantile(0.1) && act <= d.quantile(0.9) ? 1 : 0, in50: act == null ? null : act >= d.quantile(0.25) && act <= d.quantile(0.75) ? 1 : 0 });
     }
     out.games.forEach((g, gi) => {
@@ -176,6 +182,7 @@ const players = Object.fromEntries(VARIANTS.map((v) => [v, scorePlayers(recs[v])
 const mainKey = MAIN;
 const labels = Object.fromEntries(MARKETS.map((m) => [m.key, m.label]));
 const props = summarizeProps(propRows, labels);
+if (arg('dumpprops', null)) fs.writeFileSync(arg('dumpprops'), JSON.stringify(propRows.map(({ w, pid, pos, market, line, med, mean: mn, actual }) => ({ w, pid, pos, market, line, med, mean: mn, actual }))));
 for (const m of props.markets) { const a = propRows.filter((r) => r.market === m.market && r.in80 != null); m.in80 = mean(a.map((r) => r.in80)); m.in50 = mean(a.map((r) => r.in50)); }
 const medRows = propRows.filter((r) => MEDIAN_MARKETS.includes(r.market) && r.actual != null && r.actual !== r.line);
 props.reliability = [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]].map(([lo, hi]) => { const a = medRows.filter((r) => r.pOver >= lo && r.pOver < hi); return { lo, hi: Math.min(1, hi), n: a.length, sim: r3(mean(a.map((r) => r.pOver))), actual: r3(mean(a.map((r) => (r.actual > r.line ? 1 : 0)))) }; });
@@ -225,7 +232,7 @@ const perTeamGame = Object.fromEntries(Object.entries(rates).filter(([k]) => k !
 const realTeams = Object.values(parseByTeam(await cached(tendencyUrl(SEASON), { fresh: true }) || {})), rg = realTeams.reduce((a, t) => a + t.games, 0);
 const perTeamGameReal = rg ? { GO: r3(realTeams.reduce((a, t) => a + t.go, 0) / rg), PUNT: r3(realTeams.reduce((a, t) => a + t.punt, 0) / rg), FGA: r3(realTeams.reduce((a, t) => a + t.fga, 0) / rg) } : null;
 const result = {
-  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, wHist: WH, wLine: WL,
+  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, propW: PROPW, wHist: WH, wLine: WL,
   season: SEASON, from: FROM, to: TO, trials: TRIALS, k: K, at: new Date().toISOString(),
   players, props: { ...props, markets: props.markets.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? r3(v) : v]))), brier: r3(props.brier), leanRight: r3(props.leanRight), pOver: r3(props.pOver), near: r3(props.near) },
   games: gamesOut, availability: { n: avail.n, didNotPlay: r3(avail.dnp / Math.max(1, avail.n)), simulated: r3(avail.simSit / Math.max(1, avail.n)) },

@@ -109,16 +109,19 @@ async function roundByRound(ctx, K, B, real) {
     cols.push({ label: first ? 'Start of the playoffs' : `Going into the ${name}`, sub: `Week ${r.weeks[0]}`, opt: { from } });
     if (!first) cols.push({ label: '…if nobody had been hurt', sub: `since Week ${S.pws}`, opt: { from, variant: 'healthy' }, alt: true });
   }
+  // Opening the page again while a replay is still running starts a second one on a fresh box; the
+  // older run steps aside, and the progress line is only written while it is still on the page.
+  const run = (roundByRound.run = (roundByRound.run || 0) + 1), live = () => box() && roundByRound.run === run;
   try {
     const sims = [];
-    for (const c of cols) { sims.push(await ctx.sim(S, c.opt)); if (!box()) return; box().querySelector('.loading').textContent = `Replaying the playoffs from each round… ${sims.length} of ${cols.length}`; }
+    for (const c of cols) { sims.push(await ctx.sim(S, c.opt)); if (!live()) return; const note = box().querySelector('.loading'); if (note) note.textContent = `Replaying the playoffs from each round… ${sims.length} of ${cols.length}`; }
     const rows = S.standings.filter((t) => sims[0].byRid[t.rid]?.playoff > 0).map((t) => ({ t, v: sims.map((x) => x.byRid[t.rid]?.champ ?? 0) })).sort((a, b) => b.v[0] - a.v[0]);
     const cell = (r, j) => { const v = r.v[j], c = cols[j]; if (!c.alt) return `<td class="num">${v > 0 ? `<b>${pp(v)}</b>` : '<span class="muted">out</span>'}</td>`; const d = (v - r.v[j - 1]) * 100; return `<td class="num">${v > 0 || r.v[j - 1] > 0 ? `${pp(v)} <span class="small ${Math.abs(d) < 0.75 ? 'muted' : d > 0 ? 'pos-t' : 'neg-t'}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1)}</span>` : '<span class="muted">out</span>'}</td>`; };
-    if (!box()) return;
+    if (!live()) return;
     box().innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Team</th>${cols.map((c) => `<th class="num">${c.label}<div class="muted small">${c.sub}</div></th>`).join('')}<th>What happened</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td>${K.chip(r.t.rid)}</td>${cols.map((_, j) => cell(r, j)).join('')}<td>${real ? (real.of(r.t.rid) === 'Champion' ? '<b>Champion</b>' : `<span class="muted">${real.of(r.t.rid)}</span>`) : ''}</td></tr>`).join('')}</tbody></table></div>
       <p class="muted small">Each column replays the rest of the bracket ${sims[0].trials.toLocaleString()} times from that point: the real results so far, that week's real pre-game projections and rosters, and each team's best projected lineup. A player who was hurt before a round is out in that round's column. The "if nobody had been hurt" columns put back everyone who was fit when the playoffs began and let nobody get hurt afterwards, so the change beside each number is what injuries since Week ${S.pws} cost or gained that team.</p>`;
-  } catch (e) { if (box()) box().innerHTML = `<p class="muted">Could not replay the rounds: ${esc(String(e.message || e))}</p>`; }
+  } catch (e) { console.error(e); if (live()) box().innerHTML = `<p class="muted">Could not replay the rounds: ${esc(String(e.message || e))}</p>`; }
 }
 
 /* ------------------------------------------------------------------ odds */

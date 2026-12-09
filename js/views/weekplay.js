@@ -52,16 +52,23 @@ export function buildWeekPlay(ctx, res, A, B, w) {
     for (let i = 0; i < N; i++) for (const c of who(i)) if (!c.played) parts[c.k][i] += c.pts;
     const cum = []; let run = new Float32Array(N);
     for (let k = 0; k < K; k++) { const c = new Float32Array(N); for (let i = 0; i < N; i++) c[i] = run[i] + parts[k][i]; cum.push(c); run = c; }
-    const band = cum.map((c) => { const v = Float32Array.from(c).sort(); return [quant(v, 0.1), quant(v, 0.5), quant(v, 0.9)]; });
-    return { X, cum, band, who, total: cum[K - 1] };
+    return { X, cum, band: null, who, total: cum[K - 1] };
   };
   const a = side(A), b = side(B);
   const margin = new Float32Array(N); for (let i = 0; i < N; i++) margin[i] = a.total[i] - b.total[i];
-  const order = Array.from({ length: N }, (_, i) => i).sort((x, y) => margin[x] - margin[y]);
+  // The view can be narrowed to some of the simulations (the ones matching the user's picks of who
+  // hits his median): the shaded ranges, the three weeks on offer and the win chance all follow.
+  const M = { slates, K, a, b, margin, N, n: N, idx: null, order: null };
+  M.use = (list) => {
+    const idx = list && list.length ? list : Array.from({ length: N }, (_, i) => i);
+    M.idx = idx; M.n = idx.length; M.order = idx.slice().sort((x, y) => margin[x] - margin[y]);
+    for (const sd of [a, b]) sd.band = sd.cum.map((c) => { const v = Float32Array.from(idx, (i) => c[i]).sort(); return [quant(v, 0.1), quant(v, 0.5), quant(v, 0.9)]; });
+  };
+  M.use(null);
   // a simulation that stands for a quantile of the margin: among the 1.5% of simulations around it,
   // the one whose two scores are most typical of that group (or, on a reshuffle, a random one)
   const pick = (q, shuffle = false) => {
-    const c = Math.round(q * (N - 1)), half = Math.max(2, Math.round(N * 0.0075)), win = order.slice(Math.max(0, c - half), Math.min(N, c + half + 1));
+    const order = M.order, n = order.length, c = Math.round(q * (n - 1)), half = Math.max(2, Math.round(n * 0.0075)), win = order.slice(Math.max(0, c - half), Math.min(n, c + half + 1));
     if (shuffle) return win[Math.floor(Math.random() * win.length)];
     const mA = win.reduce((s, i) => s + a.total[i], 0) / win.length;
     return win.reduce((best, i) => (Math.abs(a.total[i] - mA) < Math.abs(a.total[best] - mA) ? i : best), win[0]);
@@ -70,8 +77,8 @@ export function buildWeekPlay(ctx, res, A, B, w) {
   // simulation says is still to come
   const winFromMargin = (now, k) => { // now: A's lead after slate k (k = -1: before kickoff)
     let n = 0;
-    for (let j = 0; j < N; j++) { const v = now + margin[j] - (k < 0 ? 0 : a.cum[k][j] - b.cum[k][j]); n += v > 0 ? 1 : v === 0 ? 0.5 : 0; }
-    return n / N;
+    for (const j of M.idx) { const v = now + margin[j] - (k < 0 ? 0 : a.cum[k][j] - b.cum[k][j]); n += v > 0 ? 1 : v === 0 ? 0.5 : 0; }
+    return n / M.n;
   };
   const winFrom = (t, k) => winFromMargin(k < 0 ? 0 : a.cum[k][t] - b.cum[k][t], k);
   // what really happened, for a finished week
@@ -85,7 +92,7 @@ export function buildWeekPlay(ctx, res, A, B, w) {
     };
     const pa = path(A), pb = path(B); if (pa && pb) actual = { a: pa, b: pb };
   }
-  return { slates, K, a, b, margin, pick, winFrom, winFromMargin, gameList, actual, N };
+  return Object.assign(M, { pick, winFrom, winFromMargin, gameList, actual });
 }
 
 const C = { a: 'var(--s1)', b: 'var(--s2)' };
@@ -102,7 +109,7 @@ export function weekPlayHtml(M) {
     <div class="mu-wk-ctl"><button class="btn primary" data-act="play">▶ Play the week</button><button class="btn" data-act="prev" aria-label="Back one slate">‹</button><button class="btn" data-act="next" aria-label="Forward one slate">›</button><button class="btn" data-act="other" title="Another simulation from the same part of the range">↻ Another like it</button><span class="mu-wk-status" aria-live="polite"></span></div>
     <div class="mu-chart-wrap"><svg class="mu-chart" viewBox="0 0 760 270" role="img" aria-label="Running fantasy score of both teams after each slate of NFL games"></svg><div class="mu-tip" hidden></div></div>
     <div class="table-wrap"><table class="data mu-slates"><thead><tr><th>Slate</th><th><i class="fld-sw a"></i>${an}</th><th class="num">Score</th><th class="num">Score</th><th><i class="fld-sw h"></i>${bn}</th><th class="num" title="Chance ${an} wins from this point: the margin so far plus what every simulation says is still to come">${an} wins</th></tr></thead><tbody></tbody></table></div>
-    <p class="muted small">Shaded: where each side's running score sits in the middle 80% of all ${M.N.toLocaleString()} simulations. Lines: the one simulated week picked above. A top-10% week is judged on the final margin, so one side's top 10% is the other's bottom 10%. The win chance after each slate adds what every simulation still has to come to the score so far.</p></div>`;
+    <p class="muted small">Shaded: where each side's running score sits in the middle 80% of the simulations (all ${M.N.toLocaleString()}, or the ones matching your picks above). Lines: the one simulated week picked above. A top-10% week is judged on the final margin, so one side's top 10% is the other's bottom 10%. The win chance after each slate adds what every simulation still has to come to the score so far.</p></div>`;
 }
 
 export function mountWeekPlay(root, ctx, res, M) {
@@ -112,13 +119,15 @@ export function mountWeekPlay(root, ctx, res, M) {
   const st = { sc: 'base', t: M.pick(0.5), step: K, timer: null };
   const W = 760, H = 270, L = 38, R = 150, T = 12, Bm = 40, x = (k) => L + (k + 1) * (W - L - R) / K, pname = (ix) => res.W.players[ix]?.name || '';
   const cumOf = (sd, k) => (k < 0 ? 0 : st.sc === 'actual' ? M.actual[sd].cum[k] : M[sd].cum[k][st.t]);
-  const yMax = Math.ceil(Math.max(a.band[K - 1][2], b.band[K - 1][2], ...(M.actual ? [M.actual.a.cum[K - 1], M.actual.b.cum[K - 1]] : []), M.a.total[M.pick(0.9)], M.b.total[M.pick(0.1)]) * 1.06 / 20) * 20;
+  let yMax = 100;
+  const scale = () => { yMax = Math.ceil(Math.max(a.band[K - 1][2], b.band[K - 1][2], ...(M.actual ? [M.actual.a.cum[K - 1], M.actual.b.cum[K - 1]] : []), M.a.total[M.pick(0.9)], M.b.total[M.pick(0.1)], M.a.total[st.t], M.b.total[st.t]) * 1.06 / 20) * 20; };
   const y = (v) => T + (H - T - Bm) * (1 - v / yMax);
   const listOf = (sd, k) => (st.sc === 'actual' ? M.actual[sd].list.filter((c) => c.k === k).map((c) => ({ name: ctx.players[c.pid]?.name || c.pid, pts: c.pts }))
     : M[sd].who(st.t).filter((c) => c.k === k).map((c) => ({ name: c.ix != null ? pname(c.ix) : ctx.players[c.pid]?.name || c.pid, pts: c.pts, note: c.played ? 'played' : c.sat ? 'out, no sub' : c.subFor != null ? `in for ${pname(c.subFor)}` : c.left ? 'left hurt' : '' })));
   const winAt = (k) => (st.sc === 'actual' ? M.winFromMargin(k < 0 ? 0 : M.actual.a.cum[k] - M.actual.b.cum[k], k) : M.winFrom(st.t, k));
 
   function draw() {
+    scale();
     const k = st.step - 1; // index of the last finished slate (-1 before kickoff)
     const band = (sd) => `<path d="M${x(-1)},${y(0)} ${M[sd].band.map((q, i) => `L${x(i)},${y(q[2])}`).join(' ')} ${M[sd].band.map((q, i) => `L${x(i)},${y(q[0])}`).reverse().join(' ')} Z" fill="${C[sd]}" opacity=".13"/>`;
     const line = (sd) => { const pts = [[x(-1), y(0)], ...Array.from({ length: st.step }, (_, i) => [x(i), y(cumOf(sd, i))])]; return `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${C[sd]}" stroke-width="2" stroke-linejoin="round"/>${pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${C[sd]}" stroke="var(--surface)" stroke-width="2"/>`).join('')}`; };
@@ -169,4 +178,6 @@ export function mountWeekPlay(root, ctx, res, M) {
   svg.addEventListener('click', (e) => { const hit = e.target.closest('.mu-hit'); if (hit) { stop(); st.step = Number(hit.dataset.k) + 1; draw(); } });
   root.closest('dialog')?.addEventListener('close', stop, { once: true });
   draw();
+  // after M.use(...) narrowed or widened the simulations in play
+  return { refresh() { stop(); if (st.sc !== 'actual') st.t = M.pick(Q[st.sc]); st.step = K; draw(); } };
 }

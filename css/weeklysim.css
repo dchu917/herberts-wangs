@@ -160,3 +160,12 @@ tbody[data-matchup]:hover td, .m-game[data-matchup]:hover, .br-match[data-matchu
 .mu-slates td { vertical-align: top; } .mu-slates tbody tr { cursor: pointer; } .mu-slates tr.future td { opacity: .45; } .mu-slates tr.now td { background: var(--surface-2); }
 .mu-pl { display: inline-block; margin-right: 12px; white-space: nowrap; font-size: 13px; }
 .mu-slates th:first-child, .mu-slates td:first-child { min-width: 200px; } .mu-slates td:first-child .small { line-height: 1.45; }
+
+/* ---------- matchup: pick who hits his median ---------- */
+.mu-picks { margin: 4px 0 22px; } .mu-pick-sum { margin: 0 0 10px; color: var(--text-2); font-size: 13.5px; } .mu-pick-sum b { color: var(--text); }
+.mu-pick-team { font-weight: 700; margin: 2px 0 6px; }
+.mu-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border); }
+.mu-pick-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.mu-pick .seg { flex: none; flex-wrap: nowrap; } .mu-pick .seg button { height: 26px; padding: 0 10px; font-size: 12px; font-weight: 500; gap: 5px; } .mu-pick .seg button b { color: var(--text); font-weight: 700; }
+.mu-pick .seg button.active, .mu-pick .seg button.active b { background: var(--text); color: var(--surface); border-color: var(--text); }
+.mu-pick:has(button.active) .mu-pick-nm { font-weight: 700; }

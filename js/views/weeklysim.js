@@ -7,6 +7,8 @@ import { CONFIG } from '../config.js';
 import { mean, summarize, share, corr } from '../weeksim.js';
 import { openField } from './field.js';
 import { W_HIST, W_LINE, W_HIST_ALONE } from '../gamepriors.js';
+import { PROP_W } from '../propcal.js';
+import { EQUITY_W } from '../equity.js';
 import * as P from '../pbp.js';
 import { typicalCv, SPREAD_K, AVAIL } from '../volatility.js';
 import { MEDIAN_MARKETS } from '../props.js';
@@ -14,7 +16,6 @@ import { MEDIAN_MARKETS } from '../props.js';
 const TRIALS = [1000, 2500, 5000, 10000];
 const C1 = 'var(--s1)', C2 = 'var(--s2)';
 const POS_COLOR = { QB: '#ff7c95', RB: '#4ce3b3', WR: '#59b7ff', TE: '#ffb44a' };
-let running = false;
 let uid = 0;
 
 /* ----------------------------------------------------------------- charts */
@@ -325,7 +326,7 @@ function diagScatter(points, { lo = 0, hi, xLabel, yLabel, W = 300, H = 230 }) {
 }
 const posLegend = () => `<div class="legend">${Object.entries(POS_COLOR).map(([k, c]) => `<span><i style="background:${c};height:8px;width:8px;border-radius:50%"></i>${k}</span>`).join('')}</div>`;
 
-// Player prop lines next to the simulated distributions. A check only.
+// Player prop lines next to the simulated distributions. They are the main target for the players who have them (js/propcal.js).
 function propsBlock(res) {
   const { props, propFit: pf, backtest } = res;
   if (!props?.length) return `<div class="card"><div class="card-head"><h2>Player props</h2></div><p class="muted">No player prop lines are posted for Week ${res.w} yet. They usually appear a few days before kickoff.</p></div>`;
@@ -338,9 +339,9 @@ function propsBlock(res) {
   const rows = pf.markets.slice().sort((a, b) => b.n - a.n).map((m) => `<tr><td>${esc(m.label)}</td><td class="num">${m.n}</td><td class="num muted">${fmt1(m.line)}</td><td class="num"><b>${fmt1(m.med)}</b></td><td class="num">${signed(m.bias, 2)}</td><td class="num">±${m.mae.toFixed(2)}</td><td class="num">${pct(m.pOver)}</td><td class="num">${pct(m.near)}</td>${backtest ? `<td class="num">${m.wentOver == null ? '–' : pct(m.wentOver)}</td>` : ''}</tr>`).join('');
   const lean = props.filter((r) => MEDIAN_MARKETS.includes(r.market)).sort((a, b) => Math.abs(b.pOver - 0.5) - Math.abs(a.pOver - 0.5)).slice(0, 12);
   const result = (r) => (r.actual == null ? '–' : r.actual === r.line ? `${r.actual} push` : `${r.actual} <span class="${(r.actual > r.line) === (r.pOver > 0.5) ? 'ok' : 'bad'}">${(r.actual > r.line) === (r.pOver > 0.5) ? 'sim right' : 'line right'}</span>`);
-  return `<div class="card"><div class="card-head"><h2>Player props</h2><span class="muted">${props.length} lines from DraftKings via ESPN · a check, nothing is tuned to them</span></div>
+  return `<div class="card"><div class="card-head"><h2>Player props</h2><span class="muted">${props.length} lines from DraftKings via ESPN · the main target for the players who have one${res.propN ? ` (${res.propN} players this week)` : ''}</span></div>
     ${posLegend()}<div class="ws-panels ws-propcharts">${panels}</div>
-    <p class="foot muted">Each dot is one posted line. A sportsbook sets the line near the middle of what it expects, so dots on the dashed diagonal mean the simulation's middle outcome agrees with the market.</p>
+    <p class="foot muted">Each dot is one posted line. A sportsbook sets the line near the middle of what it expects, so dots on the dashed diagonal mean the simulation's middle outcome agrees with the market. Each player's numbers are pulled ${pct(PROP_W)} of the way toward his lines, so the dots should hug the diagonal.</p>
     <div class="table-wrap"><table class="data"><thead><tr><th>Market</th><th class="num">Lines</th><th class="num">Avg line</th><th class="num" title="Average of the simulation's middle outcome">Sim middle</th><th class="num" title="Sim middle minus line, on average">Lean</th><th class="num" title="Typical gap between sim middle and the line">Typical gap</th><th class="num" title="Average simulated chance of going over. Near 50% means no systematic lean.">Sim over %</th><th class="num" title="Share of lines where the simulation has the over between 40% and 60%">Within 40–60%</th>${backtest ? '<th class="num" title="How often the line actually went over">Went over</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>
     <p class="foot muted">On yardage and volume lines the simulation has the over at ${pct(pf.pOver)} on average, and between 40% and 60% on ${pct(pf.near)} of them.${backtest && pf.leans ? ` This week it leaned 58%+ one way on ${pf.leans} lines and was on the right side of ${pct(pf.leanRight)} of them.` : ''} Touchdown and interception lines sit at 0.5 or 1.5 with uneven prices, so "over 50%" is not the right yardstick for them.</p>
     <h3 class="ws-sub">Biggest disagreements with the market</h3>
@@ -462,8 +463,8 @@ function renderResult(res, ctx, out) {
     <h2 class="ws-h">What it is tuned to</h2>
     ${tunedBlock(res)}
     ${linesBlock(res)}
-    <h2 class="ws-h">What it is checked against <span class="muted">(never tuned to)</span></h2>
     ${propsBlock(res)}
+    <h2 class="ws-h">What it is checked against <span class="muted">(never tuned to)</span></h2>
     <div id="ws-bt"></div>` : ''}
     <div class="card prose"><div class="card-head"><h2>What the simulation does</h2></div><ul>
       <li><b>Snap by snap.</b> Each game tracks down, distance, field position, clock, score and timeouts. Drives end in touchdowns, field goals, punts, turnovers or downs, and turnovers and punts are occasionally returned for a score.</li>
@@ -472,8 +473,9 @@ function renderResult(res, ctx, out) {
       <li><b>Injuries.</b> Before each simulated game, players on the injury report may be ruled out (Questionable 25%, Doubtful 90%), and anyone can be a late scratch. During it, players leave early at the rates real regulars have since 2023. Teammates pick up the work, a weaker backup takes over at quarterback, and fantasy managers swap in a bench player when a starter is ruled out before kickoff.</li>
       <li><b>How wide each player's range is.</b> Most of it comes out of the game itself: few touches, touchdown dependence and deep targets all make a player swing more. Four seasons of game logs show a player's own boom-or-bust record barely repeats from one year to the next, so it gets almost no weight; traits that do repeat a little (touchdown share, yards per touch, uneven workload, catch rate) nudge the range by up to about 8%. One overall scale is set so that real scores land inside the 80% range 80% of the time.</li>
       <li><b>Weather.</b> Outdoor games draw wind, temperature and rain from the forecast (or the stadium's seasonal normal when there is no forecast). Wind and rain cut passing and kicking and tilt play calling to the run. Indoor games are unaffected.</li>
-      <li><b>Tuned to Sleeper's projections only.</b> Each game is first played a few thousand times to tune pace, run/pass mix, each player's share, yards per touch and touchdowns until averages match Sleeper's projections.</li>
-      <li><b>Game lines and team history set the scoring level.</b> Each team's scoring starts from the week's projections, then moves ${pct(W_LINE)} of the way toward the game's betting line and ${pct(W_HIST)} toward the team's own scoring record (points scored and allowed this season and last, adjusted for opponents, recent games counting most). A game with no line yet moves ${pct(W_HIST_ALONE)} toward the record. Player prop lines are still never used: they, and the real results of every finished week, are what the simulation is graded against above.</li>
+      <li><b>Tuned to a blend of four sources.</b> Sleeper's projections are the starting point for every player. Who gets the ball is ${pct(EQUITY_W)} the player's history on his team and ${pct(1 - EQUITY_W)} his projected share. A player with prop lines posted then moves ${pct(PROP_W)} of the way toward them. Each game is played a few thousand times to tune pace, run/pass mix, each player's share, yards per touch and touchdowns until the averages match those targets, and the team's scoring is then moved toward the betting line and its own record.</li>
+      <li><b>Game lines and team history set the scoring level.</b> Each team's scoring starts from the week's projections, then moves ${pct(W_LINE)} of the way toward the game's betting line and ${pct(W_HIST)} toward the team's own scoring record (points scored and allowed this season and last, adjusted for opponents, recent games counting most). A game with no line yet moves ${pct(W_HIST_ALONE)} toward the record. </li>
+      <li><b>Player prop lines are the main target for the players who have them.</b> A sportsbook's line for a player's yards, attempts, completions or catches is first turned into the average that players with that line really post, and his numbers then move ${pct(PROP_W)} of the way from the projection toward it. Touchdowns follow only halfway. A player with no line posted (most of them early in the week) keeps the projection and history blend. The real results of every finished week are what the simulation is graded against.</li>
       <li><b>Used everywhere.</b> The win odds on Standings and Matchups and the playoff odds are computed from these same simulated games.</li>
       <li><b>Not modelled.</b> Penalties and kickoff-return touchdowns. Injuries are drawn fresh for each week, so a player hurt in one simulated week is not carried as hurt into the next.</li></ul></div>`;
   if (!hasGames) return;
@@ -512,7 +514,8 @@ export default async function weeklysim(ctx, weekParam) {
     <div id="ws-out"></div>`;
   const mount = (root) => {
     const out = root.querySelector('#ws-out'), statusEl = root.querySelector('#ws-status'), barEl = root.querySelector('#ws-bar'), btn = root.querySelector('#ws-run');
-    let pick = ctx.wsTrials;
+    // per page, not per module: a week opened while another week is still simulating must start its own run
+    let pick = ctx.wsTrials, running = false;
     const status = (s) => { if (statusEl.isConnected) statusEl.textContent = s; };
     const bar = (f) => { if (barEl.isConnected) { barEl.style.width = `${Math.round(f * 100)}%`; barEl.parentElement.classList.toggle('on', f > 0 && f < 1); } };
     const onProgress = (f, msg) => { bar(f); if (msg) status(msg); };

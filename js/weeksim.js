@@ -14,11 +14,12 @@ import { buildVolModel, spreadMult, typicalCv, outProb, carryProbs } from './vol
 import { loadWeekMarket, matchAthletes, summarizeProps } from './props.js';
 import { loadTendencies } from './tendencies.js';
 import { buildEquity, applyEquity } from './equity.js';
+import { linesByPlayer, applyProps } from './propcal.js';
 import { loadEvents } from './props.js';
 import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from './gamepriors.js';
 
 export const DEFAULT_TRIALS = 5000;
-const ENGINE_V = 15; // bump to drop cached runs when the engine changes
+const ENGINE_V = 17; // bump to drop cached runs when the engine changes
 const POS = new Set(['QB', 'RB', 'WR', 'TE']);
 
 /* ------------------------------------------------------------ small stats */
@@ -308,7 +309,11 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   // the previous week's injuries in every simulation, in the form the worker wants
   const priorFl = chain ? prior.then((p) => (p && !p.empty && p.N === trials && p.W.players.length ? { pids: p.W.players.map((x) => x.pid || null), fl: p.fl, N: p.N, runId: p.runId } : null), () => null) : null;
   const sd = seed ?? ((Number(String(S.id).slice(-7)) || 1) + w * 7919 + trials) >>> 0;
-  const engineRows = applyEquity(rows, equity);
+  // Prop lines are the main target where they exist. A replay only knows the lines of its first week,
+  // and a player who was put back has no line that fits him.
+  const propLines = !replay || w === start ? linesByPlayer(market.props, espnToPid) : null;
+  const engineRows = applyProps(applyEquity(rows, equity), propLines, { skip: restoredPids });
+  const propN = engineRows.reduce((a, r) => a + (r.props ? 1 : 0), 0);
   const launch = () => runWorker({ games, rows: engineRows, scoring: S.scoring, tend, forecasts, trials, vegasW: 0, injuries: inj !== 'healthy', exitX: inj === 'heavy' ? HEAVY_X : 1, seed: sd }, onProgress, priorFl, { feed: backtest && !replay ? null : feed, priorFeed });
   // A week that continues another starts tuning its games at once, before it is known whether the
   // saved run still matches the week before; if it does, the worker is simply dropped.
@@ -331,7 +336,7 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   onProgress?.(0.99, 'Scoring fantasy teams…');
   const rowBy = new Map(rows.map((r) => [r.pid, r]));
   const res = assemble(ctx, S, w, raw, { outside, projBy, lockedTeams, backtest, replay, start, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead });
-  Object.assign(res, { rows: engineRows, scoring: S.scoring, tend, start, variant, replay, restored, cached, runId: raw.runId || null, chainOf: raw.chainOf || null, chainedN: raw.chained || 0, ms: performance.now() - t0, at: new Date() });
+  Object.assign(res, { propN, rows: engineRows, scoring: S.scoring, tend, start, variant, replay, restored, cached, runId: raw.runId || null, chainOf: raw.chainOf || null, chainedN: raw.chained || 0, ms: performance.now() - t0, at: new Date() });
   onProgress?.(1, '');
   return res;
 }
