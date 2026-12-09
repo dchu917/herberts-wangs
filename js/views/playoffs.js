@@ -26,7 +26,7 @@ function bracketHtml(ctx) {
     return row && (w <= S.completed || w === S.curWeek) ? fmt1(row.points || 0) : '';
   };
   const side = (t, from, m) => t ? `<div class="br-team ${m.w && m.w === t.rid ? 'won' : ''} ${m.l && m.l === t.rid ? 'lost' : ''}"><span class="seed in">${seedOf(t)}</span>${teamChip(t, { size: 20 })}<span class="br-pts">${score(t, m.r)}</span></div>` : `<div class="br-team tbd"><span class="muted">${from ? `${from.w ? 'Winner' : 'Loser'} of M${from.w || from.l}` : 'TBD'}</span></div>`;
-  return `<div class="bracket">${rounds.map((r) => `<div class="br-round"><div class="br-title">${names(r)} · Week ${S.pws + r - 1}</div>${matches.filter((m) => m.r === r && (!m.p || m.p === 1)).map((m) => `<div class="br-match"><div class="br-mid">M${m.m}</div>${side(m.a, m.aFrom, m)}${side(m.b, m.bFrom, m)}</div>`).join('')}</div>`).join('')}</div><p class="muted small">${live ? 'Sleeper bracket.' : `If the season ended today. Seeds 1–${S.nPlayoff === 6 ? '2 get byes' : S.nPlayoff}; the bracket does not reseed.`}</p>`;
+  return `<div class="bracket">${rounds.map((r) => `<div class="br-round"><div class="br-title">${names(r)} · Week ${S.pws + r - 1}</div>${matches.filter((m) => m.r === r && (!m.p || m.p === 1)).map((m) => `<div class="br-match" ${m.a && m.b ? `data-matchup="${S.pws + m.r - 1}:${m.a.rid}:${m.b.rid}" title="Open this matchup"` : ''}><div class="br-mid">M${m.m}</div>${side(m.a, m.aFrom, m)}${side(m.b, m.bFrom, m)}</div>`).join('')}</div>`).join('')}</div><p class="muted small">${live ? 'Sleeper bracket.' : `If the season ended today. Seeds 1–${S.nPlayoff === 6 ? '2 get byes' : S.nPlayoff}; the bracket does not reseed.`}</p>`;
 }
 
 export default async function playoffs(ctx) {

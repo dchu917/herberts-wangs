@@ -12,8 +12,10 @@ export const NS = STAT_KEYS.length;
 const PA = 0, PC = 1, PY = 2, PTD = 3, INT = 4, RA = 5, RY = 6, RTD = 7, TGT = 8, REC = 9, RECY = 10, RECTD = 11, FUML = 12;
 
 // Team counters (per team, per game)
-export const TC = { DROP: 0, SACK: 1, SCR: 2, RUN: 3, KNEEL: 4, PTS: 5, FGA: 6, PUNT: 7, TDP: 8, TDR: 9, PLAYS: 10, TOP: 11 };
-export const NTC = 12;
+// GO: fourth-down tries, SPIKE: clock-stopping spikes, TMO: timeouts the offense called to stop the clock
+export const TC = { DROP: 0, SACK: 1, SCR: 2, RUN: 3, KNEEL: 4, PTS: 5, FGA: 6, PUNT: 7, TDP: 8, TDR: 9, PLAYS: 10, TOP: 11, GO: 12, SPIKE: 13, TMO: 14 };
+export const NTC = 15;
+const SPIKE_T = 32; // spikes happen inside about half a minute
 
 // Global variance settings. Tuned offline so simulated player-to-player
 // correlations match the empirical role correlations (QB1–WR1 etc.).
@@ -179,7 +181,9 @@ function buildTeam(abbr, rows) {
  *        has been relative to similar players (1 = typical), cvT?: the spread his
  *        fantasy score should have (sd / mean), out?: chance he is inactive}]
  */
-export function buildWeek(games, rows, scoring = {}) {
+// tend: optional { TEAM: { go } } — how much more or less often than the league a team goes for it on
+// fourth down when it has a choice (1 = league average; see js/tendencies.js)
+export function buildWeek(games, rows, scoring = {}, tend = {}) {
   const byTeam = {};
   for (const r of rows) (byTeam[r.team] ||= []).push(r);
   const coef = STAT_KEYS.map((k) => scoring[k] || 0);
@@ -192,6 +196,7 @@ export function buildWeek(games, rows, scoring = {}) {
   const players = []; // global list
   for (const g of games) {
     const home = buildTeam(g.home, byTeam[g.home] || []), away = buildTeam(g.away, byTeam[g.away] || []);
+    home.goX = clamp(tend?.[g.home]?.go || 1, 0.4, 2.2); away.goX = clamp(tend?.[g.away]?.go || 1, 0.4, 2.2);
     const G = { id: g.id, home: g.home, away: g.away, date: g.date, teams: [home, away], tempo: 1, np: home.P.length + away.P.length, off: [0, home.P.length], calibrated: false,
       coef, vegas: g.vegas || null, vegasFit: null,
       // 0: players can leave a game early (used while tuning); 1: nobody gets hurt; 2: also pre-game inactives
@@ -315,17 +320,21 @@ export function simGame(G, R, wx, st, tc, log, fl) {
   const kickoff = (recv) => { poss = recv; yl = R.u() < 0.65 ? 30 : 18 + Math.floor(R.u() * 17); down = 1; dist = 10; t -= 4; };
   const turnover = (newYl) => { poss = 1 - poss; yl = clamp(Math.round(newYl), 1, 99); down = 1; dist = Math.min(10, 100 - yl); };
   kickoff(poss);
-  const L = log ? (s) => log.push(s) : null;
+  // log.frames (optional) receives one record per line for the field view: where the play started
+  // (cur: quarter, clock, offense, yard line, down, distance), what kind it was and the score after it.
+  let cur = null;
+  const POSN = { play: 1, kneel: 1, fg: 1, punt: 1, int: 1 };
+  const L = log ? (s, kind = 'note', x) => { log.push(s); if (log.frames) log.frames.push({ q, t, ...(POSN[kind] ? cur : null), kind, text: s, s0: score[0], s1: score[1], ...x }); } : null;
   // defensive and return touchdowns: points on the scoreboard, no fantasy points here
   const defTd = (dt, what) => {
     score[dt] += 6; if (R.u() < 0.945) score[dt] += 1;
     tc[dt * NTC + TC.PTS] = score[dt];
-    if (L) L(`   ${T[dt].abbr} ${what} for a TOUCHDOWN. ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`);
+    if (L) L(`   ${T[dt].abbr} ${what} for a TOUCHDOWN. ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`, 'deftd', { o: dt });
   };
   const clk = () => `Q${q > 4 ? 'OT' : q} ${Math.max(0, Math.floor(t / 60))}:${String(Math.max(0, Math.floor(t % 60))).padStart(2, '0')}`;
   const spot = () => (yl === 50 ? '50' : yl < 50 ? `own ${yl}` : `opp ${100 - yl}`);
   const nm = (tmx, li) => tmx.t.P[li].name;
-  let guard = 0;
+  let guard = 0, spikeBy = -1; // spikeBy: the offense that rushed to the line to spike on its next snap
   if (L) for (const A of tm) {
     const outs = A.t.P.filter((p, i) => A.exitAt[i] < 0).map((p) => p.name);
     if (outs.length) L(`— ${A.t.abbr} inactive: ${outs.join(', ')}${A.qbOut ? `. ${nm(A, A.qb)} starts at quarterback` : ''} —`);
@@ -334,8 +343,8 @@ export function simGame(G, R, wx, st, tc, log, fl) {
   for (;;) {
     if (++guard > 600) break;
     if (t <= 0) {
-      if (q === 2) { q = 3; t = 900; to[0] = to[1] = 3; if (L) L(`— Halftime: ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]} —`); kickoff(1 - firstRecv); continue; }
-      if (q === 4) { if (score[0] !== score[1]) break; q = 5; t = 600; to[0] = to[1] = 2; if (L) L('— Overtime —'); kickoff(R.u() < 0.5 ? 0 : 1); continue; }
+      if (q === 2) { q = 3; t = 900; to[0] = to[1] = 3; if (L) L(`— Halftime: ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]} —`, 'break'); kickoff(1 - firstRecv); continue; }
+      if (q === 4) { if (score[0] !== score[1]) break; q = 5; t = 600; to[0] = to[1] = 2; if (L) L('— Overtime —', 'break'); kickoff(R.u() < 0.5 ? 0 : 1); continue; }
       if (q >= 5) break;
       q++; t = 900; continue;
     }
@@ -345,11 +354,22 @@ export function simGame(G, R, wx, st, tc, log, fl) {
     const elapsed = q <= 4 ? 3600 - tGame : 3600;
     while (ei < events.length && events[ei].at <= elapsed) {
       const e = events[ei++], E = tm[e.ti];
-      if (e.li === E.qb) { const was = nm(E, E.qb); swapQb(E); if (L) L(`   INJURY: ${was} leaves the game. ${nm(E, E.qb)} takes over at quarterback.`); } else if (L) L(`   INJURY: ${nm(E, e.li)} leaves the game.`);
+      if (e.li === E.qb) { const was = nm(E, E.qb); swapQb(E); if (L) L(`   INJURY: ${was} leaves the game. ${nm(E, E.qb)} takes over at quarterback.`, 'inj'); } else if (L) L(`   INJURY: ${nm(E, e.li)} leaves the game.`, 'inj');
     }
     const toGoal = 100 - yl;
     const pre = L ? `${clk()} ${tt.abbr} ${down}&${dist >= toGoal ? 'G' : dist} at ${spot()}: ` : '';
+    if (L) cur = { q, t, o, yl, down, dist, goal: dist >= toGoal };
     tc[o * NTC + TC.PLAYS]++;
+
+    // ---- spike: out of timeouts with the clock running late in a half. It costs a down and stops the clock.
+    if (spikeBy === o && down <= 3 && t > 1) {
+      spikeBy = -1;
+      st[(A.off + A.qb) * NS + PA]++; tc[o * NTC + TC.SPIKE]++;
+      down++; t -= 1;
+      if (L) L(`${pre}${nm(A, A.qb)} spikes the ball to stop the clock.`, 'kneel', { gain: 0 });
+      continue;
+    }
+    spikeBy = -1;
 
     // ---- kneel-downs
     if (q === 4 && lead > 0 && down <= 3) {
@@ -359,27 +379,29 @@ export function simGame(G, R, wx, st, tc, log, fl) {
         st[(A.off + A.qb) * NS + RA]++; st[(A.off + A.qb) * NS + RY] -= 1; tc[o * NTC + TC.KNEEL]++;
         yl = Math.max(1, yl - 1); down++; dist++;
         if (to[d] > 0) { to[d]--; t -= 2; } else t -= 42;
-        if (L) L(`${pre}${nm(A, A.qb)} kneels to run out the clock.`);
+        if (L) L(`${pre}${nm(A, A.qb)} kneels to run out the clock.`, 'kneel', { gain: -1 });
         continue;
       }
     }
     if (q === 2 && t <= 18 && yl < 45 && down <= 3) {
       st[(A.off + A.qb) * NS + RA]++; st[(A.off + A.qb) * NS + RY] -= 1; tc[o * NTC + TC.KNEEL]++;
-      if (L) L(`${pre}${nm(A, A.qb)} kneels to end the half.`);
+      if (L) L(`${pre}${nm(A, A.qb)} kneels to end the half.`, 'kneel', { gain: 0 });
       t = 0; continue;
     }
 
-    // ---- fourth down
-    if (down === 4) {
+    // ---- fourth down, or seconds left in a half with the ball in range: kick now on any down
+    const clockFg = down <= 3 && toGoal + 17 <= 57 && (t <= 5 || (t <= 9 && to[o] === 0)) && (q === 2 || (q >= 4 && lead <= 0 && lead >= -3));
+    if (down === 4 || clockFg) {
       const fgDist = toGoal + 17;
       const late = q === 4 || q >= 5;
       const mustGo = late && lead < 0 && ((tGame < 300 && (lead < -3 || fgDist > 56)) || (lead <= -9 && tGame < 600));
-      let go = mustGo;
-      const u = R.u();
-      // Modern fourth-down behaviour (league rates 2023-2026: about 3.8 punts, 2.1 field-goal tries and
-      // 1.1 fourth-down tries per team per game). u2 decides field-goal range, u decides whether to go.
-      const u2 = R.u(), fgRange = fgDist <= 55 || (fgDist <= 59 && u2 < 0.45);
-      if (!go) {
+      let go = mustGo && !clockFg;
+      // Modern fourth-down behaviour (league rates 2023-2026, ESPN team totals: about 3.8 punts, 2.0
+      // field-goal tries and 1.45 fourth-down tries per team per game). u2 decides field-goal range,
+      // u decides whether to go; a team that goes for it more than most (goX > 1) clears the bar more often.
+      const u = R.u() / tt.goX;
+      const u2 = R.u(), fgRange = clockFg || fgDist <= 55 || (fgDist <= 59 && u2 < 0.45);
+      if (!go && !clockFg) {
         if (fgRange) go = (dist <= 1 && u < 0.55) || (dist === 2 && u < 0.28);
         else if (yl >= 50) go = (dist <= 2 && u < 0.72) || (dist <= 5 && u < 0.4) || (dist <= 8 && u < 0.12);
         else if (yl >= 40) go = (dist <= 1 && u < 0.62) || (dist <= 2 && u < 0.3);
@@ -392,11 +414,11 @@ export function simGame(G, R, wx, st, tc, log, fl) {
           t -= 5;
           if (R.u() < p) {
             score[o] += 3; tc[o * NTC + TC.PTS] += 3;
-            if (L) L(`${pre}${fgDist}-yard field goal is GOOD. ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`);
+            if (L) L(`${pre}${fgDist}-yard field goal is GOOD. ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`, 'fg', { good: true });
             if (q >= 5) break;
             kickoff(d);
           } else {
-            if (L) L(`${pre}${fgDist}-yard field goal is no good.`);
+            if (L) L(`${pre}${fgDist}-yard field goal is no good.`, 'fg', { good: false });
             turnover(Math.max(20, 107 - yl));
           }
           continue;
@@ -404,12 +426,13 @@ export function simGame(G, R, wx, st, tc, log, fl) {
         tc[o * NTC + TC.PUNT]++;
         const net = clamp(42 + R.normal() * 9, 15, 68);
         const land = yl + net;
-        if (L) L(`${pre}punt, ${Math.round(net)} yards.`);
+        if (L) L(`${pre}punt, ${Math.round(net)} yards.`, 'punt');
         t -= 8;
         if (R.u() < 0.007) { defTd(d, 'returns the punt'); if (q >= 5) break; kickoff(o); continue; }
         turnover(land >= 100 ? 20 : 100 - land);
         continue;
       }
+      tc[o * NTC + TC.GO]++;
     }
 
     // ---- run or pass
@@ -462,7 +485,7 @@ export function simGame(G, R, wx, st, tc, log, fl) {
           const desperate = lateQ4 && lead < -8;
           if (R.u() < tt.pInt * k.intM * wInt * A.intX * (desperate ? 1.4 : 1)) {
             st[qbi + INT]++;
-            if (L) L(`${pre}${nm(A, A.qb)} pass intended for ${nm(A, r.i)} is INTERCEPTED.`);
+            if (L) L(`${pre}${nm(A, A.qb)} pass intended for ${nm(A, r.i)} is INTERCEPTED.`, 'int');
             t -= 7;
             if (R.u() < 0.09) { defTd(d, 'returns the interception'); if (q >= 5) break; kickoff(o); continue; }
             const land = yl + 8;
@@ -501,7 +524,13 @@ export function simGame(G, R, wx, st, tc, log, fl) {
     // ---- clock
     let dt = 6;
     if (!stopped && inbounds && !td) {
-      if (milk && to[d] > 0 && tGame < 150) { to[d]--; } else dt += hurry ? 13 : milk ? 37 : 31 * G.tempo;
+      // left: seconds on the clock once the play is over. alive: the offense keeps the ball.
+      const left = t - dt, alive = !lost && !(down === 4 && gain < dist), spot = yl + gain;
+      if (milk && to[d] > 0 && tGame < 150) to[d]--;                                   // the defense stops the clock
+      else if (hurry && alive && left > 0 && left <= 75 && to[o] > 0) { to[o]--; tc[o * NTC + TC.TMO]++; dt += 1; } // the offense does
+      // no timeouts left: hurry to the line and spike it, when there is time to and a score is in reach
+      else if (hurry && alive && left >= 12 && left <= SPIKE_T && (q === 2 ? spot >= 50 : lead >= -8)) { spikeBy = o; dt += 11; }
+      else dt += hurry ? 13 : milk ? 37 : 31 * G.tempo;
     }
     t -= dt; tc[o * NTC + TC.TOP] += dt;
 
@@ -511,12 +540,12 @@ export function simGame(G, R, wx, st, tc, log, fl) {
       const two = q === 4 && (lead + 6 === -2 || lead + 6 === -5 || lead + 6 === 1) && tGame < 600;
       if (two) { if (R.u() < 0.47) score[o] += 2; } else if (R.u() < 0.945) score[o] += 1;
       tc[o * NTC + TC.PTS] = score[o];
-      if (L) L(`${pre}${desc} ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`);
+      if (L) L(`${pre}${desc} ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`, 'play', { gain, td: true });
       if (q >= 5) break;
       kickoff(d);
       continue;
     }
-    if (L) L(pre + desc);
+    if (L) L(pre + desc, 'play', { gain, lost, inc: stopped });
     yl += gain;
     if (yl < 1) yl = 1;
     if (lost) {
@@ -525,11 +554,11 @@ export function simGame(G, R, wx, st, tc, log, fl) {
     }
     if (gain >= dist) { down = 1; dist = Math.min(10, 100 - yl); } else {
       down++; dist -= gain;
-      if (down > 4) { if (L) L(`   Turnover on downs.`); turnover(100 - yl); }
+      if (down > 4) { if (L) L(`   Turnover on downs.`, 'downs'); turnover(100 - yl); }
     }
   }
   tc[TC.PTS] = score[0]; tc[NTC + TC.PTS] = score[1];
-  if (L) L(`FINAL: ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`);
+  if (L) L(`FINAL: ${T[0].abbr} ${score[0]}, ${T[1].abbr} ${score[1]}`, 'final');
 }
 
 /* ---------------------------------------------------------- calibration */

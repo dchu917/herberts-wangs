@@ -6,6 +6,7 @@ import { simulate } from './sim.js';
 import { runWeek, makeFeed, DEFAULT_TRIALS } from './weeksim.js';
 import { initTooltips, lineChart } from './charts.js';
 import { esc, fmt1, headshot, posBadge, teamChip, mean } from './util.js';
+import { openMatchup } from './views/matchup.js';
 import { views, NAV, TITLES, HOME, TABBED } from './views/index.js';
 
 const $ = (s) => document.querySelector(s);
@@ -52,7 +53,8 @@ ctx.weekSim = (w, { S = ctx.S, force = false, trials, onProgress, variant = '' }
     // a week still to be played continues from the week before it
     const first = S.curWeek || S.completed + 1;
     const pKey = `${S.id}:${w - 1}${variant ? `:${variant}` : ''}`;
-    const prior = S.isCurrent && w > first && w > S.completed + 1 ? ctx.weekSim(w - 1, { S, variant }) : null;
+    const po = /^po(\d*)/.exec(variant); // a replay of a finished season's playoffs, starting at Week po[1] (default: their first week)
+    const prior = (po ? w > (Number(po[1]) || S.pws) : S.isCurrent && w > first && w > S.completed + 1) ? ctx.weekSim(w - 1, { S, variant }) : null;
     const feed = makeFeed(), priorFeed = prior ? ctx.wsFeed.get(pKey) || null : null;
     ctx.wsFeed.set(key, feed);
     const note = document.querySelector('#content .loading');
@@ -72,24 +74,30 @@ ctx.weekSim = (w, { S = ctx.S, force = false, trials, onProgress, variant = '' }
 // Season simulation: every remaining week's NFL games are simulated (in parallel), then whole
 // seasons ("worlds") are replayed from those games. variant picks the injury level of the weekly
 // simulations ('' normal, 'healthy', 'heavy'); mode is passed to simulate().
-ctx.sim = (S = ctx.S, { variant = '', mode = 'worlds' } = {}) => {
-  const key = `${S.id}|${variant}|${mode}`;
+// A finished season cannot be simulated forward, but its playoffs can be replayed from the state
+// at the start of the playoffs (ctx.canReplay): the weekly runs then use the 'po' variants.
+// from: replay a finished season's playoffs knowing the real results through that week (default: the
+// last regular-season week, i.e. from the start of the playoffs)
+ctx.sim = (S = ctx.S, { variant = '', mode = 'worlds', from = null } = {}) => {
+  const key = `${S.id}|${variant}|${mode}|${from ?? ''}`;
   if (!ctx.simCache.has(key)) {
     const p = (async () => {
-      const A = ctx.analytics(S);
+      const A = ctx.analytics(S), replay = !ctx.canSim(S) && ctx.canReplay(S);
+      const known = replay ? Math.min(S.lastWeek - 1, Math.max(S.regEnd, from ?? S.regEnd)) : null, po = replay ? `po${known + 1 === S.pws ? '' : known + 1}` : '';
+      const wsVariant = replay ? `${po}${variant ? `:${variant}` : ''}` : variant;
       const dists = {}, weeks = [];
-      for (let w = S.completed + 1; w <= S.lastWeek; w++) weeks.push(w);
+      for (let w = (replay ? known : S.completed) + 1; w <= S.lastWeek; w++) weeks.push(w);
       await Promise.all(weeks.map(async (w) => {
-        const base = await ctx.projectWeek(w, S);
-        if (!variant) { dists[w] = base; return; }
-        const ws = await ctx.weekSim(w, { S, variant }), d = {};
+        const base = replay ? {} : await ctx.projectWeek(w, S);
+        if (!wsVariant) { dists[w] = base; return; }
+        const ws = await ctx.weekSim(w, { S, variant: wsVariant }), d = {};
         for (const [rid, o] of Object.entries(base)) d[rid] = { ...o };
         if (!ws.empty) for (const x of ws.teams) Object.assign((d[x.rid] ||= {}), { mean: x.mean, sd: x.sd, score: x.score, pMed: x.pMed, sim: true });
         dists[w] = d;
       }));
       await new Promise((r) => setTimeout(r, 0));
-      const out = simulate(S, A, dists, { trials: CONFIG.simTrials, mode });
-      return Object.assign(out, { dists, weeks, variant });
+      const out = simulate(S, A, dists, { trials: CONFIG.simTrials, mode, from: known });
+      return Object.assign(out, { dists, weeks, variant, wsVariant: po, replayFrom: known });
     })();
     ctx.simCache.set(key, p);
     p.catch(() => ctx.simCache.delete(key));
@@ -100,9 +108,12 @@ ctx.sim = (S = ctx.S, { variant = '', mode = 'worlds' } = {}) => {
 ctx.resim = async (S, over) => {
   const base = await ctx.sim(S), dists = {};
   for (const w of base.weeks) { dists[w] = { ...base.dists[w] }; for (const [rid, score] of Object.entries(over[w] || {})) dists[w][rid] = { ...dists[w][rid], score }; }
-  return simulate(S, ctx.analytics(S), dists, { trials: CONFIG.simTrials });
+  return simulate(S, ctx.analytics(S), dists, { trials: CONFIG.simTrials, from: base.replayFrom });
 };
 ctx.canSim = (S = ctx.S) => !S.complete && S.completed < S.lastWeek && S.completed > 0;
+// a finished season whose bracket is known
+ctx.canReplay = (S = ctx.S) => !!S.complete && S.lastWeek >= S.pws && (S.winners || []).some((m) => m.t1 || m.t2);
+ctx.canWorlds = (S = ctx.S) => ctx.canSim(S) || ctx.canReplay(S);
 ctx.team = (rid, S = ctx.S) => S.teamById.get(Number(rid));
 ctx.ownerOf = (pid, S = ctx.S) => S.teams.find((t) => t.players.includes(pid));
 
@@ -197,6 +208,11 @@ async function boot() {
     const b = e.target.closest('[data-player]');
     if (b) { e.preventDefault(); openPlayer(b.dataset.player).catch((err) => console.error(err)); }
   });
+  // any element carrying data-matchup="week:rosterA:rosterB" opens that matchup (links and buttons inside it keep working)
+  const matchupOf = (e) => { const el = e.target.closest('[data-matchup]'); if (!el || e.target.closest('a, button, select, input, label, summary')) return null; const [w, a, b] = el.dataset.matchup.split(':').map(Number); return w && a && b ? { w, a, b } : null; };
+  document.addEventListener('click', (e) => { const m = matchupOf(e); if (m) openMatchup(ctx, m).catch((err) => console.error(err)); });
+  document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-matchup]')) { e.preventDefault(); openMatchup(ctx, matchupOf(e)).catch((err) => console.error(err)); } });
+  window.addEventListener('hashchange', () => document.querySelectorAll('#matchup-dialog[open], #field-dialog[open]').forEach((d) => d.close()));
   $('#player-dialog').addEventListener('click', (e) => { if (e.target.matches('dialog') || e.target.closest('.dlg-close')) e.currentTarget.close(); });
   $('#season-select').addEventListener('change', async (e) => { await selectSeason(e.target.value); render(); });
   $('#refresh').addEventListener('click', async () => {

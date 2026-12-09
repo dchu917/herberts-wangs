@@ -12,9 +12,11 @@ import * as P from './pbp.js';
 import { MARKETS, marketDist } from './simcore.js';
 import { buildVolModel, spreadMult, typicalCv, outProb, carryProbs } from './volatility.js';
 import { loadWeekMarket, matchAthletes, summarizeProps } from './props.js';
+import { loadTendencies } from './tendencies.js';
+import { buildEquity, applyEquity } from './equity.js';
 
 export const DEFAULT_TRIALS = 5000;
-const ENGINE_V = 8; // bump to drop cached runs when the engine changes
+const ENGINE_V = 10; // bump to drop cached runs when the engine changes
 const POS = new Set(['QB', 'RB', 'WR', 'TE']);
 
 /* ------------------------------------------------------------ small stats */
@@ -101,6 +103,18 @@ export function loadMarket(season, w, final = false) {
 // Returns { curve, beta, pairs, persistence, players: Map pid -> { mult, n, cv, typical } }.
 const volMem = new Map();
 const SEASON_WT = [1, 0.6, 0.4, 0.25];
+// Each player's historic share of his team's targets, carries and red-zone work (js/equity.js), from
+// this season's games through week `through` and last season's.
+const eqMem = new Map();
+export function loadEquity(S, through) {
+  const key = `${S.id}:${through}`;
+  if (!eqMem.has(key)) eqMem.set(key, (async () => {
+    const weeksOf = (season, n) => Promise.all(Array.from({ length: n }, (_, i) => api.weekStatsOnce(season, i + 1).catch(() => null)));
+    const [cur, prev] = await Promise.all([weeksOf(S.season, through), weeksOf(String(Number(S.season) - 1), 18)]);
+    return buildEquity(cur.map((x) => x || []), prev.map((x) => x || []));
+  })());
+  return eqMem.get(key);
+}
 export function loadVolModel(S, w) {
   const through = Math.max(0, Math.min(w - 1, S.completed));
   const key = `hw-volm:${ENGINE_V}:${S.id}:${through}`;
@@ -181,12 +195,25 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   const gamesAll = (sched || []).filter((g) => g.week === w);
   if (!projRows?.length || !gamesAll.length) return { empty: true, w };
   const backtest = w <= S.completed;
+  // 'po', 'po:healthy', 'po:heavy': a finished season's playoff week rerun from the state at the start
+  // of the playoffs. Whoever was already out for the first playoff week stays out for it; nobody knows
+  // yet who gets hurt afterwards, so later weeks come from the simulation, one week leading to the next.
+  // 'po16' starts the replay at Week 16 instead: real results and real injuries up to then are known.
+  // With 'healthy', players who were fit when the playoffs began are put back even if they were hurt
+  // before the replay starts ("what if nobody had been hurt since the playoffs began").
+  const pm = /^po(\d*)(?::(.*))?$/.exec(variant), replay = !!pm, inj = replay ? pm[2] || '' : variant;
+  const start = replay ? Number(pm[1]) || S.pws : null;
+  const fitWeek = !replay ? null : inj === 'healthy' ? S.pws : start; // whose health everyone is restored to
+  const firstRows = replay && w > fitWeek ? await api.projections(S.season, fitWeek).catch(() => []) : null;
+  const known = replay ? start - 1 : Math.max(0, Math.min(w - 1, S.completed)); // last week whose results are known
   const simGames = gamesAll.filter((g) => backtest || !g.status || g.status === 'pre_game');
   const lockedTeams = new Map();
   if (!backtest) for (const g of gamesAll) if (g.status && g.status !== 'pre_game') { lockedTeams.set(g.home, g.status); lockedTeams.set(g.away, g.status); }
-  const [forecasts, market, volModel, actualRows] = await Promise.all([
-    backtest ? {} : forecastsFor(simGames), loadMarket(S.season, w, backtest).catch(() => EMPTY_MARKET), loadVolModel(S, w).catch(() => null),
+  const [forecasts, market, volModel, actualRows, tend, equity] = await Promise.all([
+    backtest ? {} : forecastsFor(simGames), loadMarket(S.season, w, backtest).catch(() => EMPTY_MARKET), loadVolModel(S, replay ? start : w).catch(() => null),
     backtest ? api.weekStats(S.season, w).catch(() => null) : null,
+    loadTendencies(S.season, timed).catch(() => ({})),
+    loadEquity(S, known).catch(() => null),
   ]);
   // injury tags: ESPN's are dated and fresher; Sleeper's fill in anyone ESPN's rosters do not list
   const espnToPid = matchAthletes(market.athletes, Object.values(ctx.players).filter((p) => POS.has(p.pos)));
@@ -195,16 +222,34 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   const statusOf = (pid) => (backtest ? null : espnStatus.has(pid) ? espnStatus.get(pid) : ctx.players[pid]?.inj || null);
   const ahead = backtest ? 0 : Math.max(0, w - (S.curWeek || S.completed + 1));
 
-  const chain = !backtest && !!prior;
+  const chain = (replay || !backtest) && !!prior;
   const projBy = new Map(), rows = [];
-  for (const r of projRows) {
+  let restored = 0;
+  let projList = projRows;
+  if (firstRows?.length) {
+    // A player who was healthy when the playoffs began but has no projection this week was hurt in
+    // real life after that point. From the starting state that had not happened, so he keeps the
+    // projection he had for the first playoff week.
+    const playing = new Set(gamesAll.flatMap((g) => [g.home, g.away])), now = new Map(projRows.map((r) => [r.player_id, r]));
+    const ptsOf = (r) => scorePoints(r?.stats || {}, S.scoring);
+    projList = projRows.slice();
+    for (const f of firstRows) {
+      if (!f.team || !POS.has(f.player?.position) || ptsOf(f) < 4) continue;
+      const cur = now.get(f.player_id), team = cur?.team || f.team;
+      if (!playing.has(team) || (cur && ptsOf(cur) >= 1)) continue;
+      const row = { ...f, team };
+      if (cur) projList[projList.indexOf(cur)] = row; else projList.push(row);
+      restored++;
+    }
+  }
+  for (const r of projList) {
     const pos = r.player?.position;
     if (!r.team || !POS.has(pos)) continue;
     const name = ctx.players[r.player_id]?.name || `${r.player?.first_name || ''} ${r.player?.last_name || ''}`.trim();
     const pts = scorePoints(r.stats, S.scoring);
     projBy.set(r.player_id, { team: r.team, pts });
-    rows.push({ pid: r.player_id, pos, name, team: r.team, s: r.stats || {}, vol: spreadMult(volModel, r.player_id), out: variant === 'healthy' ? 0 : Math.min(1, outProb(pos, statusOf(r.player_id), ahead, { known: backtest }) * (variant === 'heavy' ? HEAVY_X : 1)),
-      carry: chain && variant !== 'healthy' ? carryProbs(pos, statusOf(r.player_id), variant === 'heavy' ? HEAVY_X : 1) : null });
+    rows.push({ pid: r.player_id, pos, name, team: r.team, s: r.stats || {}, vol: spreadMult(volModel, r.player_id), out: inj === 'healthy' ? 0 : Math.min(1, (replay ? (w > start ? outProb(pos, null, w - start) : 0) : outProb(pos, statusOf(r.player_id), ahead, { known: backtest })) * (inj === 'heavy' ? HEAVY_X : 1)),
+      carry: chain && inj !== 'healthy' ? carryProbs(pos, statusOf(r.player_id), inj === 'heavy' ? HEAVY_X : 1) : null });
   }
   const lines = market.lines || {};
   const games = simGames.map((g) => {
@@ -219,10 +264,11 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   // the previous week's injuries in every simulation, in the form the worker wants
   const priorFl = chain ? prior.then((p) => (p && !p.empty && p.N === trials && p.W.players.length ? { pids: p.W.players.map((x) => x.pid || null), fl: p.fl, N: p.N, runId: p.runId } : null), () => null) : null;
   const sd = seed ?? ((Number(String(S.id).slice(-7)) || 1) + w * 7919 + trials) >>> 0;
-  const start = () => runWorker({ games, rows, scoring: S.scoring, forecasts, trials, vegasW: 0, injuries: variant !== 'healthy', exitX: variant === 'heavy' ? HEAVY_X : 1, seed: sd }, onProgress, priorFl, { feed: backtest ? null : feed, priorFeed });
+  const engineRows = applyEquity(rows, equity);
+  const launch = () => runWorker({ games, rows: engineRows, scoring: S.scoring, tend, forecasts, trials, vegasW: 0, injuries: inj !== 'healthy', exitX: inj === 'heavy' ? HEAVY_X : 1, seed: sd }, onProgress, priorFl, { feed: backtest && !replay ? null : feed, priorFeed });
   // A week that continues another starts tuning its games at once, before it is known whether the
   // saved run still matches the week before; if it does, the worker is simply dropped.
-  let job = chain && games.length ? start() : null;
+  let job = chain && games.length ? launch() : null;
   if (!force) {
     const c = await idbGet(cacheKey);
     if (c && c.v === ENGINE_V && c.trials === trials && c.ids === ids && Date.now() - c.at < ttl
@@ -230,7 +276,7 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   }
   if (!raw) {
     if (games.length) {
-      raw = await (job || start());
+      raw = await (job || launch());
       delete raw.type;
       raw.runId = `${sd}:${Date.now()}`; raw.chainOf = (chain && (await priorFl)?.runId) || null;
       idbSet(cacheKey, { v: ENGINE_V, at: Date.now(), trials, ids, raw });
@@ -240,14 +286,17 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   }
   onProgress?.(0.99, 'Scoring fantasy teams…');
   const rowBy = new Map(rows.map((r) => [r.pid, r]));
-  const res = assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead });
-  Object.assign(res, { rows, scoring: S.scoring, variant, cached, runId: raw.runId || null, chainOf: raw.chainOf || null, chainedN: raw.chained || 0, ms: performance.now() - t0, at: new Date() });
+  const res = assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, replay, start, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead });
+  Object.assign(res, { rows: engineRows, scoring: S.scoring, tend, start, variant, replay, restored, cached, runId: raw.runId || null, chainOf: raw.chainOf || null, chainedN: raw.chained || 0, ms: performance.now() - t0, at: new Date() });
   onProgress?.(1, '');
   return res;
 }
 
-function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead }) {
+function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, replay = false, start = null, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead }) {
   const N = raw.trials, { players, pts, fl } = raw, nG = raw.games.length, lines = market.lines || {};
+  // projPts is Sleeper's own number; eqPts is what the engine was given once the player's share of
+  // the team's work was taken from his history instead (js/equity.js)
+  for (const p of players) if (p.pid && p.eqPts == null) { p.eqPts = p.projPts; const sp = projBy.get(p.pid)?.pts; if (sp != null) p.projPts = sp; }
   const arr = (i) => pts.subarray(i * N, (i + 1) * N);
   const gs = raw.games.map((g, gi) => ({
     h: raw.gh.subarray(gi * N, (gi + 1) * N), a: raw.ga.subarray(gi * N, (gi + 1) * N), tc: raw.gtc.subarray(gi * 2 * P.NTC, (gi + 1) * 2 * P.NTC),
@@ -271,11 +320,15 @@ function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, gamesAll, mar
 
   // ---- fantasy teams
   const mrows = S.matchups[w] || [];
-  const useSet = backtest || w === S.curWeek;
+  // a replay starts every team's highest-projected lineup from the roster it had when the playoffs began
+  const useSet = !replay && (backtest || w === S.curWeek);
   const slots = S.slots.filter((s) => SLOT_ELIGIBILITY[s]);
   const fits = (slot, pid) => { const p = ctx.players[pid]; return (p?.fpos || [p?.pos]).some((z) => (SLOT_ELIGIBILITY[slot] || []).includes(z)); };
-  const rosterOf = (t) => { const row = mrows.find((r) => r.roster_id === t.rid); return { row, roster: (row?.players?.length ? row.players : t.players) || [] }; };
-  const bestLineup = (t, roster) => optimalLineup(S.slots, roster.filter((pid) => !(t.reserve || []).includes(pid)).map((pid) => ({ id: pid, pos: ctx.players[pid]?.pos, fpos: ctx.players[pid]?.fpos, value: projBy.get(pid)?.pts || 0 }))).lineup.map((x) => x.id);
+  const startRows = replay ? S.matchups[start] || [] : null;
+  // a finished season's reserve list is from after the season, not from the start of its playoffs
+  const reserveOf = (t) => (replay ? [] : t.reserve || []);
+  const rosterOf = (t) => { const row = mrows.find((r) => r.roster_id === t.rid), r0 = startRows?.find((r) => r.roster_id === t.rid); return { row, roster: (r0?.players?.length ? r0.players : row?.players?.length ? row.players : t.players) || [] }; };
+  const bestLineup = (t, roster) => optimalLineup(S.slots, roster.filter((pid) => !reserveOf(t).includes(pid)).map((pid) => ({ id: pid, pos: ctx.players[pid]?.pos, fpos: ctx.players[pid]?.fpos, value: projBy.get(pid)?.pts || 0 }))).lineup.map((x) => x.id);
   // Score one lineup in every trial. Used for each team's real lineup and for the Model tab's lineup what-ifs.
   const evalLineup = (t, row, roster, lineup) => {
     let fixed = 0, sleeper = 0, lockedN = 0; const sim = [];
@@ -288,7 +341,7 @@ function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, gamesAll, mar
     });
     // When a starter is ruled out before kickoff the manager swaps in the best bench player who fits the slot.
     // A player who leaves mid-game cannot be replaced.
-    const inLineup = new Set(lineup), off = new Set([...(t.reserve || []), ...(t.taxi || [])]);
+    const inLineup = new Set(lineup), off = new Set([...reserveOf(t), ...(t.taxi || [])]);
     const bench = roster.filter((pid) => !inLineup.has(pid) && !off.has(pid) && idxOf.has(pid) && (projBy.get(pid)?.pts || 0) >= 1 && !lockedTeams.get(projBy.get(pid).team))
       .map((pid) => ({ pid, ix: idxOf.get(pid), pts: projBy.get(pid).pts })).sort((a, b) => b.pts - a.pts);
     for (const s of sim) s.subs = bench.filter((b) => fits(s.slot, b.pid));
@@ -400,22 +453,47 @@ function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, gamesAll, mar
     // lineup what-ifs: score any lineup for a fantasy team in every trial, with the same rules as its real lineup
     lineupTools: (rid) => {
       const t = S.teamById.get(Number(rid)); if (!t) return null;
-      const { row, roster } = rosterOf(t), off = new Set([...(t.reserve || []), ...(t.taxi || [])]);
+      const { row, roster } = rosterOf(t), off = new Set([...reserveOf(t), ...(t.taxi || [])]);
       return { slots, fits, best: bestLineup(t, roster), score: (lineup) => evalLineup(t, row, roster, lineup),
         pool: roster.filter((pid) => !off.has(pid) && idxOf.has(pid)).map((pid) => ({ pid, proj: projBy.get(pid)?.pts || 0, locked: !!lockedTeams.get(projBy.get(pid)?.team) })) };
     }, lineFit, props, propFit, volModel, targets, mae, posCal, corrs, real, idxOf, simMs: raw.ms,
     inj: { sit, exit, actMean, actCv, statusOf } };
 }
 
-/** Play one more game of an already-tuned matchup and return its play-by-play. */
-export function replayGame(res, gi) {
+/**
+ * Replays single games of an already-tuned matchup. one(seed) plays a game and returns its
+ * play-by-play (log), a record per play for the field view (frames) and every player's stats (st).
+ * find(side, target) looks for a game in which that side ('home' or 'away') scores `target` points.
+ */
+export function gameReplayer(res, gi) {
   const g = res.W.games[gi];
   const rows = res.rows.filter((r) => r.team === g.home || r.team === g.away);
-  const G = P.buildWeek([{ id: g.id, home: g.home, away: g.away, date: g.date, vegas: g.vegas }], rows, res.scoring).games[0];
+  const G = P.buildWeek([{ id: g.id, home: g.home, away: g.away, date: g.date, vegas: g.vegas }], rows, res.scoring, res.tend || {}).games[0];
   P.importKnobs(G, g.knobs);
-  G.injMode = 2;
-  const R = P.makeRng((Math.random() * 2 ** 32) >>> 0), log = [];
-  const wx = P.sampleWeather(res.priors[gi], R);
-  P.simGame(G, R, wx, new Float32Array(G.np * P.NS), new Float64Array(2 * P.NTC), log);
-  return { log, wx };
+  const inj = (res.variant || '').replace(/^po:?/, '');
+  G.injMode = inj === 'healthy' ? 1 : 2; G.exitX = inj === 'heavy' ? HEAVY_X : 1;
+  const st = new Float32Array(G.np * P.NS), tc = new Float64Array(2 * P.NTC);
+  const play = (seed, log) => { st.fill(0); tc.fill(0); const R = P.makeRng(seed >>> 0), wx = P.sampleWeather(res.priors[gi], R); P.simGame(G, R, wx, st, tc, log); return wx; };
+  const newSeed = () => (Math.random() * 2 ** 32) >>> 0;
+  const one = (seed = newSeed()) => {
+    const log = []; log.frames = [];
+    const wx = play(seed, log), coef = res.W.coef;
+    const players = G.teams.flatMap((t, ti) => t.P.map((p, li) => {
+      let pts = 0; const b = (G.off[ti] + li) * P.NS;
+      for (let j = 0; j < P.NS; j++) pts += st[b + j] * coef[j];
+      return { pid: p.pid, name: p.name, pos: p.pos, team: t.abbr, pts };
+    }));
+    return { log, frames: log.frames, wx, seed, home: tc[P.TC.PTS], away: tc[P.NTC + P.TC.PTS], players };
+  };
+  const find = (side, target, tries = 500) => {
+    let best = null, bd = Infinity;
+    for (let i = 0; i < tries && bd > 0; i++) {
+      const seed = newSeed(); play(seed);
+      const d = Math.abs((side === 'home' ? tc[P.TC.PTS] : tc[P.NTC + P.TC.PTS]) - target);
+      if (d < bd) { bd = d; best = seed; }
+    }
+    return one(best);
+  };
+  return { one, find, home: g.home, away: g.away };
 }
+export function replayGame(res, gi) { const r = gameReplayer(res, gi).one(); return { log: r.log, wx: r.wx }; }

@@ -1,0 +1,40 @@
+# Polls Sleeper every four hours. When another NFL week has gone final it reruns the season backtest
+# and commits the refreshed data/evals file, which redeploys the site.
+name: Poll Sleeper
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sleeper-poll
+  cancel-in-progress: false
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Reuse downloaded stats
+        uses: actions/cache@v4
+        with:
+          path: tools/.cache
+          key: sleeper-cache-${{ github.run_id }}
+          restore-keys: sleeper-cache-
+      - name: Poll Sleeper and refresh the backtest if a week went final
+        run: node tools/poll.mjs
+      - name: Commit refreshed data
+        run: |
+          if [ -n "$(git status --porcelain data)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data
+            git commit -m "Refresh backtest from Sleeper"
+            git push
+          else
+            echo "No data changes."
+          fi

@@ -21,10 +21,19 @@ function template(n) {
 }
 
 // Convert Sleeper's winners_bracket into the same shape (teams given as roster ids).
-function fromSleeper(br) {
+// replay: a slot that was filled by an earlier match goes back to "winner of match n"
+function fromSleeper(br, replay = false) {
+  // Sleeper does not always keep "winner of match n" once a slot is filled, so in a replay it is
+  // rebuilt: a team that played in an earlier round got here by winning (or losing) that match.
+  const side = (x, rid, from) => {
+    if (!replay) return rid ? { rid } : from;
+    if (from) return from;
+    const prev = br.filter((y) => y.r < x.r && (y.t1 === rid || y.t2 === rid)).sort((a, b) => b.r - a.r)[0];
+    return prev ? (prev.w === rid ? { w: prev.m } : { l: prev.m }) : rid ? { rid } : from;
+  };
   return br.map((x) => ({
     m: x.m, r: x.r, p: x.p,
-    t1: x.t1 ? { rid: x.t1 } : x.t1_from, t2: x.t2 ? { rid: x.t2 } : x.t2_from,
+    t1: side(x, x.t1, x.t1_from), t2: side(x, x.t2, x.t2_from),
     w: x.w ?? null, l: x.l ?? null,
   }));
 }
@@ -43,20 +52,24 @@ function fromSleeper(br) {
  * the bracket and who won. mode 'uncorrelated' gives every team its own random version of
  * each week (teams no longer rise and fall together); mode 'naive' draws plain bell curves.
  */
-export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 'worlds' } = {}) {
+export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 'worlds', from = null } = {}) {
+  // from: replay the season as if only weeks 1..from had been played (used to rerun a finished
+  // season's playoffs from the start). Real results after that week are ignored.
+  const done = from ?? S.completed, replay = from != null && from < S.completed;
   const R = rng(seed);
   const teams = S.teams.map((t) => t.rid);
   const N = teams.length;
   const idx = new Map(teams.map((r, i) => [r, i]));
   const baseW = teams.map((r) => { const t = S.teamById.get(r); return t.wins + t.ties / 2; });
-  const basePF = teams.map((r) => S.teamById.get(r).fpts);
+  // in a replay, points for are counted from the weeks played up to that point
+  const basePF = teams.map((r) => (replay ? S.weeks.filter((w) => w <= Math.min(done, S.regEnd)).reduce((s, w) => s + ((S.matchups[w] || []).find((x) => x.roster_id === r)?.points || 0), 0) : S.teamById.get(r).fpts));
   const regWeeks = [];
-  for (let w = S.completed + 1; w <= S.regEnd; w++) regWeeks.push(w);
+  for (let w = done + 1; w <= S.regEnd; w++) regWeeks.push(w);
   const pairs = Object.fromEntries(regWeeks.map((w) => [w, weekGames(S, w).map((g) => [idx.get(g.a.roster_id), idx.get(g.b.roster_id)])]));
   const P = Math.min(S.nPlayoff, N);
   const seasonDone = regWeeks.length === 0;
   const useSleeperBracket = seasonDone && S.winners?.length && S.winners.some((m) => m.t1 || m.t2);
-  const bracket = useSleeperBracket ? fromSleeper(S.winners) : template(P);
+  const bracket = useSleeperBracket ? fromSleeper(S.winners, replay) : template(P);
   const roundWeeks = (r) => {
     const t = S.settings.playoff_round_type;
     if (t === 2) return [S.pws + (r - 1) * 2, S.pws + (r - 1) * 2 + 1];
@@ -66,7 +79,7 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
   };
   const draw = (w, rid) => {
     // Already-scored weeks (e.g. a finished playoff round) use the actual score.
-    if (w <= S.completed) { const row = (S.matchups[w] || []).find((x) => x.roster_id === rid); return row?.points || 0; }
+    if (w <= done) { const row = (S.matchups[w] || []).find((x) => x.roster_id === rid); return row?.points || 0; }
     const d = dists[w]?.[rid];
     if (!d) return 0;
     if (mode !== 'naive' && d.score?.length) return d.score[mode === 'uncorrelated' ? Math.floor(R.u() * d.score.length) : pickIdx[w] % d.score.length];
@@ -81,7 +94,7 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
   const byes = P === 6 ? 2 : 0;
   const order = new Array(N);
 
-  const simWeeks = Object.keys(dists).map(Number).filter((w) => w > S.completed);
+  const simWeeks = Object.keys(dists).map(Number).filter((w) => w > done);
   const pickIdx = {};
   const simmed = simWeeks.filter((w) => Object.values(dists[w] || {}).some((d) => d?.score?.length));
   const lenW = Object.fromEntries(simWeeks.map((w) => [w, Object.values(dists[w] || {}).find((d) => d?.score?.length)?.score.length || 0]));
@@ -143,7 +156,8 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
       const a = sideTeam(m.t1), b = sideTeam(m.t2);
       if (a == null || b == null) continue;
       let w, l;
-      if (m.w != null && useSleeperBracket) { w = idx.get(m.w); l = idx.get(m.l); }
+      // a real result stands when the season is not being replayed, or the replay starts after that round
+      if (m.w != null && useSleeperBracket && (!replay || roundWeeks(m.r).every((wk) => wk <= done))) { w = idx.get(m.w); l = idx.get(m.l); }
       else {
         let sa = 0, sb = 0;
         for (const wk of roundWeeks(m.r)) { sa += draw(wk, teams[a]); sb += draw(wk, teams[b]); }
@@ -163,7 +177,7 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
     [...nonPo, ...poTeams].forEach((ti, k) => { pickCt[ti][k]++; });
   }
 
-  const out = { trials, teams, mode, chained, worlds, rounds, simmedWeeks: simmed, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket, byes, P, byRid: {} };
+  const out = { trials, teams, mode, chained, replay, from: done, worlds, rounds, simmedWeeks: simmed, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket, byes, P, byRid: {} };
   teams.forEach((rid, i) => {
     out.byRid[rid] = {
       seed: Array.from(seedCt[i], (x) => x / trials),

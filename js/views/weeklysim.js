@@ -4,7 +4,8 @@
 import { esc, fmt1, pct, teamChip, playerCell, posBadge, sortableTable, signed, ordinal } from '../util.js';
 import { probBar } from '../charts.js';
 import { CONFIG } from '../config.js';
-import { mean, summarize, share, corr, replayGame } from '../weeksim.js';
+import { mean, summarize, share, corr } from '../weeksim.js';
+import { openField } from './field.js';
 import * as P from '../pbp.js';
 import { typicalCv, SPREAD_K, AVAIL } from '../volatility.js';
 import { MEDIAN_MARKETS } from '../props.js';
@@ -90,7 +91,7 @@ function matchupTable(res, S) {
   };
   let body;
   if (pairs.length) {
-    body = pairs.map((p) => `<tbody>${p.label ? `<tr class="divider"><td colspan="9">${esc(p.label)}</td></tr>` : ''}
+    body = pairs.map((p) => `<tbody data-matchup="${res.w}:${p.a.rid}:${p.b.rid}" title="Open this matchup">${p.label ? `<tr class="divider"><td colspan="9">${esc(p.label)}</td></tr>` : ''}
       ${row(p.a, `<td class="prob">${probBar(p.pA)} <b>${pct(p.pA)}</b></td>${S.medianGame ? `<td class="num">${pct(p.a.pMed)}</td><td class="num">${pct(p.a20)}</td>` : ''}`)}
       ${row(p.b, `<td class="prob">${probBar(1 - p.pA, C2)} <b>${pct(1 - p.pA)}</b></td>${S.medianGame ? `<td class="num">${pct(p.b.pMed)}</td><td class="num">${pct(p.b20)}</td>` : ''}`)}</tbody>`).join('');
   } else {
@@ -115,7 +116,7 @@ function matchupPanels(res, S, mine) {
   const order = [...pairs].sort((p, q) => (q.a === mine || q.b === mine) - (p.a === mine || p.b === mine));
   return `<div class="ws-panels">${order.map((p) => {
     const isMine = p.a === mine || p.b === mine;
-    return `<div class="ws-panel ${isMine ? 'mine' : ''}">
+    return `<div class="ws-panel ${isMine ? 'mine' : ''}" data-matchup="${res.w}:${p.a.rid}:${p.b.rid}" role="button" tabindex="0" title="Open this matchup">
       ${p.label || isMine ? `<div class="ws-plabel">${esc(p.label || 'Your matchup')}</div>` : ''}
       <div class="ws-vs"><span>${sw(C1)}${teamChip(p.a.t, { size: 18 })}</span><span class="r">${teamChip(p.b.t, { size: 18 })}${sw(C2)}</span></div>
       ${splitBar(p.pA, `${p.a.t.name} wins ${pct(p.pA, 1)} · ${p.b.t.name} wins ${pct(1 - p.pA, 1)}`)}
@@ -140,9 +141,9 @@ function nflTable(res) {
     const plays = (b) => (g.tc[b + P.TC.DROP] + g.tc[b + P.TC.RUN] + g.tc[b + P.TC.KNEEL]) / n;
     const kneel = (g.tc[P.TC.KNEEL] + g.tc[P.NTC + P.TC.KNEEL]) / n;
     const l = res.gameLines[gi];
-    return `<tr><td><b>${esc(G.away)}</b> <span class="muted">at</span> <b>${esc(G.home)}</b></td><td class="num">${fmt1(as)} – ${fmt1(hs)}</td><td class="prob">${probBar(hw)} ${esc(G.home)} ${pct(hw)}</td>
+    return `<tr class="ws-game" data-g="${gi}" title="Watch a simulated ${esc(G.away)} at ${esc(G.home)} game on the field"><td><b>${esc(G.away)}</b> <span class="muted">at</span> <b>${esc(G.home)}</b></td><td class="num">${fmt1(as)} – ${fmt1(hs)}</td><td class="prob">${probBar(hw)} ${esc(G.home)} ${pct(hw)}</td>
       <td class="num">${G.home} ${signed(as - hs, 1)} · ${fmt1(hs + as)}</td><td class="num">${l ? `${G.home} ${signed(l.spread, 1)} · ${l.total}` : '<span class="muted">–</span>'}</td><td>${weatherText(res, gi)}</td><td class="num">${Math.round(plays(0) + plays(P.NTC))}</td><td class="num">${kneel.toFixed(1)}</td>
-      <td><button class="btn ws-pbp" data-g="${gi}">Watch one</button></td></tr>`;
+      <td><button class="btn ws-pbp">Watch</button></td></tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="data"><thead><tr><th>Game</th><th class="num">Average score</th><th>Home win</th><th class="num" title="Simulated spread and total points">Sim line · total</th><th class="num" title="Sportsbook spread and over/under">Betting line · total</th><th>Weather drawn</th><th class="num">Snaps</th><th class="num" title="Kneel-downs per game">Kneels</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -152,7 +153,7 @@ function nflPanels(res) {
   const yMax = Math.max(...hs.flat().map((h) => Math.max(...h))) * 1.05;
   return `<div class="ws-panels">${res.W.games.map((G, gi) => {
     const { hs: H, as: A } = gameAvg(res, gi), hw = homeWin(res, gi), l = res.gameLines[gi];
-    return `<div class="ws-panel">
+    return `<div class="ws-panel ws-game" data-g="${gi}" role="button" tabindex="0" title="Watch a simulated ${esc(G.away)} at ${esc(G.home)} game on the field">
       <div class="ws-vs"><span>${sw(C1)}<b>${esc(G.away)}</b></span><span class="muted small">at</span><span class="r"><b>${esc(G.home)}</b>${sw(C2)}</span></div>
       ${splitBar(1 - hw, `${G.away} wins ${pct(1 - hw, 1)} · ${G.home} wins ${pct(hw, 1)}`)}
       <div class="ws-nums"><span><b>${pct(1 - hw)}</b> · avg ${fmt1(A)}</span><span>avg ${fmt1(H)} · <b>${pct(hw)}</b></span></div>
@@ -377,7 +378,8 @@ function reliabilitySvg(bins, { W = 300, H = 150 } = {}) {
     <text class="axis" x="${(W + m.l) / 2}" y="${H - 4}" text-anchor="middle">Sim chance of the over</text></svg>`;
 }
 function backtestBlock(bt) {
-  const P0 = bt.players.site || bt.players.model, plain = bt.players.plain, pr = bt.props, g = bt.games;
+  const P0 = bt.players.site || bt.players.model, plain = bt.players.plain, pr = bt.props, g = bt.games, wn = bt.winners, ptg = bt.perTeamGame, real = bt.perTeamGameReal || {};
+  const callRow = (label, k, note = '') => `<tr><td>${label}</td><td class="num"><b>${ptg[k].toFixed(2)}</b></td><td class="num">${real[k] != null ? real[k].toFixed(2) : '<span class="muted">–</span>'}</td><td class="muted small">${note}</td></tr>`;
   const grp = (label, x, y) => `<tr><td>${label}</td><td class="num">${x.n.toLocaleString()}</td><td class="num"><b>${pct(x.in80, 1)}</b></td><td class="num"><b>${pct(x.in50, 1)}</b></td><td class="num">${pct(x.below10, 1)}</td><td class="num">${pct(x.above90, 1)}</td><td class="num">${signed(x.bias, 2)}</td>${y ? `<td class="num muted">${pct(y.in80, 1)}</td>` : '<td></td>'}</tr>`;
   const tens = ['Lowest tenth', '2nd tenth', '3rd tenth', '4th tenth', '5th tenth', '6th tenth', '7th tenth', '8th tenth', '9th tenth', 'Highest tenth'];
   return `<div class="card"><div class="card-head"><h2>Season backtest</h2><span class="muted">Weeks ${bt.from}–${bt.to} replayed knowing only what was known before kickoff · run ${new Date(bt.at).toLocaleDateString()}</span></div>
@@ -385,6 +387,7 @@ function backtestBlock(bt) {
       <div class="tile"><div class="tile-k">Inside the 80% range</div><div class="tile-v">${pct(P0.all.in80, 1)}</div><div class="tile-s">of ${P0.all.n.toLocaleString()} real player scores (80% is perfect)</div></div>
       <div class="tile"><div class="tile-k">Inside the 50% range</div><div class="tile-v">${pct(P0.all.in50, 1)}</div><div class="tile-s">50% is perfect</div></div>
       <div class="tile"><div class="tile-k">Prop lines</div><div class="tile-v">${pr.n.toLocaleString()}</div><div class="tile-s">sim over ${pct(pr.pOver, 1)} on average · overs actually hit ${pct(pr.lineOverRate, 1)}</div></div>
+      ${wn ? `<div class="tile"><div class="tile-k">Game winners · Brier score</div><div class="tile-v">${wn.brier.toFixed(3)}</div><div class="tile-s">betting line ${wn.brierLine.toFixed(3)} · coin flip 0.250 · ${wn.n} real games (lower is better)</div></div>` : ''}
       ${g ? `<div class="tile"><div class="tile-k">Game totals</div><div class="tile-v">${signed(g.simTotal - g.lineTotal, 1)} pts</div><div class="tile-s">sim ${fmt1(g.simTotal)} · lines ${fmt1(g.lineTotal)} · actual ${fmt1(g.actTotal)} over ${g.n} games</div></div>` : ''}
     </div>
     <div class="grid-2">
@@ -393,6 +396,14 @@ function backtestBlock(bt) {
       <div><h3 class="ws-sub">When the sim disagreed with a prop line</h3>${reliabilitySvg(pr.reliability)}
         <p class="foot muted">Dots on the diagonal would mean the simulation's over chances are exactly right. The flatter line shows the market is usually closer: when the sim says 70% over, it hits about ${pct(pr.reliability[pr.reliability.length - 1]?.actual ?? 0.5)}. Leans of 58%+ were right ${pct(pr.leanRight, 1)} of the time (${pr.leans.toLocaleString()} lines).</p></div>
     </div>
+    ${wn ? `<div class="grid-2">
+      <div><h3 class="ws-sub">Who won, against the simulated chance</h3>${reliabilitySvg(wn.reliability)}
+        <p class="foot muted">Each game's simulated home-win chance against who actually won. The Brier score is the average squared miss: 0 is perfect, 0.250 is a coin flip, and the betting line scored ${wn.brierLine.toFixed(3)} on the same ${wn.nLine} games. The simulation's favourite won ${pct(wn.pickedWinner, 1)} of the time, and ${pct(wn.scoreIn80, 1)} of real team scores landed inside the simulated 10th–90th percentile range (80% is perfect).${bt.spread ? ` Width check, where 1.00 means the simulated spread is as wide as real results and lower means too wide: team scores ${bt.spread.zScore.toFixed(2)}, winning margins ${bt.spread.zMargin.toFixed(2)}, game totals ${bt.spread.zTotal.toFixed(2)}.` : ''}</p></div>
+      ${ptg ? `<div><h3 class="ws-sub">Decisions per team per game</h3><div class="table-wrap"><table class="data"><thead><tr><th>Decision</th><th class="num">Simulated</th><th class="num">Real ${esc(String(bt.season))}</th><th></th></tr></thead><tbody>
+        ${callRow('Fourth-down tries', 'GO', 'each team has its own rate')}${callRow('Punts', 'PUNT')}${callRow('Field-goal tries', 'FGA', 'on any down when a half is about to end')}
+        ${callRow('Kneel-downs', 'KNEEL', 'to run out a half or a lead')}${callRow('Spikes', 'SPIKE', 'out of timeouts, clock running')}${callRow('Timeouts by the offense', 'TMO', 'in the two-minute drill')}</tbody></table></div>
+        <p class="foot muted">Real rates are ESPN team totals. The simulation still punts more than real teams: it has no penalties, so drives are never extended by an automatic first down.</p></div>` : ''}
+    </div>` : ''}
     <div class="grid-2">
       <div><h3 class="ws-sub">Player scores against simulated ranges</h3><div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th class="num">Player-games</th><th class="num" title="80% is perfect">In 80% range</th><th class="num" title="50% is perfect">In 50% range</th><th class="num" title="10% is perfect">Below it</th><th class="num" title="10% is perfect">Above it</th><th class="num" title="Actual minus simulated average">Bias</th><th class="num" title="The same check with the engine's untouched spread (no trait nudge, no scale)">Untouched</th></tr></thead><tbody>
         ${grp('Everyone', P0.all, plain?.all)}${['QB', 'RB', 'WR', 'TE'].map((k) => grp(posBadge(k), P0.pos[k], plain?.pos[k])).join('')}
@@ -436,8 +447,8 @@ function renderResult(res, ctx, out) {
       ${matchupTable(res, S)}</div>
     ${hasGames ? `<div class="card"><div class="card-head"><h2>NFL games</h2><span class="muted">${res.N.toLocaleString()} plays of each game</span></div>
       ${nflPanels(res)}
-      <p class="foot muted">How often each team scores in each 7-point band (same scale in every chart). Left team is the visitor.</p>
-      ${nflTable(res)}<div id="ws-log"></div></div>
+      <p class="foot muted">How often each team scores in each 7-point band (same scale in every chart). Left team is the visitor. Click any game to watch one simulation of it on the field, with each team's 10th and 90th percentile scores.</p>
+      ${nflTable(res)}</div>
     ${injuryBlock(res, ctx)}
     <div class="card"><div class="card-head"><h2>Ask the sims</h2><span class="muted">any question about a player or team hitting a score</span></div>
       <div class="filters ws-ask"><select id="ws-a">${askOptions(res)}</select><span class="muted">scores at least</span><input id="ws-xa" type="number" value="20" step="1"><span class="muted">and</span>
@@ -478,14 +489,11 @@ function renderResult(res, ctx, out) {
     out.querySelectorAll('#ws-pmode button').forEach((x) => x.classList.toggle('active', x === b));
     const t = playersBlock(res, ctx, b.dataset.v); out.querySelector('#ws-players').innerHTML = t.html; t.mount();
   });
-  out.querySelectorAll('.ws-pbp').forEach((b) => b.addEventListener('click', () => {
-    const gi = Number(b.dataset.g), G = res.W.games[gi];
-    const { log, wx } = replayGame(res, gi);
-    const wxTxt = wx ? `${Math.round(wx.temp)}°F, ${Math.round(wx.wind)} mph wind${wx.wet ? ', wet' : ''}` : 'indoors';
-    const box = out.querySelector('#ws-log');
-    box.innerHTML = `<div class="card-head ws-loghead"><h3>One simulated game: ${esc(G.away)} at ${esc(G.home)}</h3><span class="muted">${esc(wxTxt)} · ${esc(log[log.length - 1])} · click “Watch one” again for a different game</span></div><div class="ws-log">${log.map((l) => `<div class="${/TOUCHDOWN|GOOD/.test(l) ? 'sc' : /INTERCEPT|FUMBLE|downs/.test(l) ? 'to' : /^—|^FINAL/.test(l) ? 'hd' : /kneels/.test(l) ? 'kn' : ''}">${esc(l)}</div>`).join('')}</div>`;
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }));
+  out.querySelectorAll('.ws-game').forEach((el) => {
+    const open = () => openField(ctx, res, Number(el.dataset.g));
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } });
+  });
 }
 
 /* ------------------------------------------------------------------- view */

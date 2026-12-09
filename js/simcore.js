@@ -43,7 +43,7 @@ export function marketDist(hist, nAct, pi, key) {
 // while the week before it is still being played.
 export function prepare(m, post = () => {}) {
   const t0 = Date.now();
-  const W = P.buildWeek(m.games, m.rows, m.scoring);
+  const W = P.buildWeek(m.games, m.rows, m.scoring, m.tend || {});
   const nG = W.games.length;
   const priors = W.games.map((G) => P.weatherPrior(G.home, G.date, m.forecasts?.[G.id] || null));
   W.games.forEach((G, i) => {

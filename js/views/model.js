@@ -86,7 +86,7 @@ function xyScatter({ points, xLabel, yLabel, xFmt = (v) => v, yFmt = (v) => v, l
 /** The season simulation plus each remaining week's play-by-play results it was built from. */
 async function worldCtx(ctx) {
   const S = ctx.S, sim = await ctx.sim(S), wsBy = {};
-  await Promise.all(sim.weeks.map(async (w) => { const ws = await ctx.weekSim(w, { S }); if (ws && !ws.empty) wsBy[w] = ws; }));
+  await Promise.all(sim.weeks.map(async (w) => { const ws = await ctx.weekSim(w, { S, variant: sim.wsVariant || '' }); if (ws && !ws.empty) wsBy[w] = ws; }));
   sim._stats ||= worldStats(sim);
   const weeks = sim.weeks.filter((w) => wsBy[w]);
   const playoffWeeks = sim.rounds.flatMap((r) => r.weeks).filter((w) => weeks.includes(w));
@@ -96,6 +96,30 @@ async function worldCtx(ctx) {
 }
 const sortedCopy = (a) => Float32Array.from(a).sort();
 const qOf = (s, p) => s[Math.min(s.length - 1, Math.max(0, Math.floor(p * (s.length - 1))))];
+
+/* ---------------------------------------------------- round by round */
+// A finished season's playoffs replayed from the start of every round. Each replay knows the real
+// results before that round and that week's real projections (so anyone hurt by then is out). The
+// "if nobody had been hurt" columns put back every player who was fit when the playoffs began.
+async function roundByRound(ctx, K, B, real) {
+  const { S, sim } = B, box = () => document.querySelector('#m-rounds');
+  const rounds = sim.rounds.filter((r) => r.weeks.length === 1), cols = [];
+  for (const r of rounds) {
+    const from = r.weeks[0] - 1, first = from === S.regEnd, name = roundName(sim, r.r).toLowerCase();
+    cols.push({ label: first ? 'Start of the playoffs' : `Going into the ${name}`, sub: `Week ${r.weeks[0]}`, opt: { from } });
+    if (!first) cols.push({ label: '…if nobody had been hurt', sub: `since Week ${S.pws}`, opt: { from, variant: 'healthy' }, alt: true });
+  }
+  try {
+    const sims = [];
+    for (const c of cols) { sims.push(await ctx.sim(S, c.opt)); if (!box()) return; box().querySelector('.loading').textContent = `Replaying the playoffs from each round… ${sims.length} of ${cols.length}`; }
+    const rows = S.standings.filter((t) => sims[0].byRid[t.rid]?.playoff > 0).map((t) => ({ t, v: sims.map((x) => x.byRid[t.rid]?.champ ?? 0) })).sort((a, b) => b.v[0] - a.v[0]);
+    const cell = (r, j) => { const v = r.v[j], c = cols[j]; if (!c.alt) return `<td class="num">${v > 0 ? `<b>${pp(v)}</b>` : '<span class="muted">out</span>'}</td>`; const d = (v - r.v[j - 1]) * 100; return `<td class="num">${v > 0 || r.v[j - 1] > 0 ? `${pp(v)} <span class="small ${Math.abs(d) < 0.75 ? 'muted' : d > 0 ? 'pos-t' : 'neg-t'}">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1)}</span>` : '<span class="muted">out</span>'}</td>`; };
+    if (!box()) return;
+    box().innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Team</th>${cols.map((c) => `<th class="num">${c.label}<div class="muted small">${c.sub}</div></th>`).join('')}<th>What happened</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${K.chip(r.t.rid)}</td>${cols.map((_, j) => cell(r, j)).join('')}<td>${real ? (real.of(r.t.rid) === 'Champion' ? '<b>Champion</b>' : `<span class="muted">${real.of(r.t.rid)}</span>`) : ''}</td></tr>`).join('')}</tbody></table></div>
+      <p class="muted small">Each column replays the rest of the bracket ${sims[0].trials.toLocaleString()} times from that point: the real results so far, that week's real pre-game projections and rosters, and each team's best projected lineup. A player who was hurt before a round is out in that round's column. The "if nobody had been hurt" columns put back everyone who was fit when the playoffs began and let nobody get hurt afterwards, so the change beside each number is what injuries since Week ${S.pws} cost or gained that team.</p>`;
+  } catch (e) { if (box()) box().innerHTML = `<p class="muted">Could not replay the rounds: ${esc(String(e.message || e))}</p>`; }
+}
 
 /* ------------------------------------------------------------------ odds */
 async function tabOdds(ctx, K, regime = 'base') {
@@ -108,6 +132,10 @@ async function tabOdds(ctx, K, regime = 'base') {
   };
   if (!REG[regime]) regime = 'base';
   const B = await worldCtx(ctx), { S } = B;
+  if (B.sim.replay) {
+    REG.base = ['As it stood', {}, `Rosters and seeds after Week ${S.regEnd} · anyone already out for Week ${S.pws} stays out · later injuries come from the simulation`];
+    REG.healthy = ['No injuries', { variant: 'healthy' }, `Nobody gets hurt once the playoffs begin · anyone already out for Week ${S.pws} stays out`];
+  }
   const sim = regime === 'base' ? B.sim : await ctx.sim(S, REG[regime][1]);
   const st = (sim._stats ||= worldStats(sim));
   const w0 = sim.weeks[0], N = S.teams.length, P = sim.P;
@@ -117,13 +145,21 @@ async function tabOdds(ctx, K, regime = 'base') {
     return { t, ...s, dChamp: (s.champ - b.champ) * 100, dPo: (s.playoff - b.playoff) * 100, wkMean: d.mean, wkSd: d.sd, wkScore: d.score, injCost: c.length ? mean(c) : null };
   });
   const fav = [...rows].sort((a, b) => b.champ - a.champ)[0];
+  let real = null;
+  if (sim.replay) {
+    const main = (S.winners || []).filter((m) => !m.p || m.p === 1), fin = main.find((m) => m.p === 1), inIt = new Set(main.flatMap((m) => [m.t1, m.t2]).filter((x) => typeof x === 'number'));
+    real = { champ: fin?.w ?? null, of: (rid) => (fin?.w === rid ? 'Champion' : !inIt.has(rid) ? 'Missed playoffs' : (() => { const m = main.find((x) => x.l === rid); return m ? `Lost ${roundName(sim, m.r).toLowerCase()}` : '–'; })()) };
+    for (const r of rows) r.real = real.of(r.t.rid);
+  }
+  const champRow = real?.champ != null ? rows.find((r) => r.t.rid === real.champ) : null;
   const open = rows.filter((r) => r.playoff > 0.0005 && r.playoff < 0.9995), locked = rows.filter((r) => r.playoff >= 0.9995).length;
   const coin = [...open].sort((a, b) => Math.abs(a.playoff - 0.5) - Math.abs(b.playoff - 0.5))[0];
   const topFinal = st.finals?.[0], hot = rows.filter((r) => r.wkMean != null).sort((a, b) => b.wkMean - a.wkMean)[0];
   const tiles = `<div class="tiles">
     ${tile('Title favorite', K.chip(fav.rid), `${pp(fav.champ)} to win it all`)}
     ${topFinal ? tile('Most likely final', pp(topFinal.p), `${esc(K.name(topFinal.a))} vs ${esc(K.name(topFinal.b))}`) : ''}
-    ${open.length ? tile('Playoff race', `${open.length} teams for ${Math.max(0, P - locked)} spot${P - locked === 1 ? '' : 's'}`, coin ? `Closest call: ${esc(K.name(coin.rid))} at ${pp(coin.playoff)}` : '') : tile('Playoff race', 'Settled', `All ${P} spots are decided`)}
+    ${champRow ? tile(`${S.season} champion`, K.chip(champRow.t.rid), `${pp(champRow.champ)} to win it when the playoffs began`) : ''}
+    ${sim.replay ? '' : open.length ? tile('Playoff race', `${open.length} teams for ${Math.max(0, P - locked)} spot${P - locked === 1 ? '' : 's'}`, coin ? `Closest call: ${esc(K.name(coin.rid))} at ${pp(coin.playoff)}` : '') : tile('Playoff race', 'Settled', `All ${P} spots are decided`)}
     ${hot ? tile(`Week ${w0} top projection`, `${fmt1(hot.wkMean)} <span class="muted small">± ${fmt1(hot.wkSd)}</span>`, esc(K.name(hot.rid))) : ''}
   </div>`;
 
@@ -136,6 +172,7 @@ async function tabOdds(ctx, K, regime = 'base') {
     { key: 'semi', label: 'Semis', num: true, render: (r) => pp(r.semi) },
     { key: 'final', label: 'Final', num: true, render: (r) => pp(r.final) },
     { key: 'champ', label: 'Title', num: true, cls: 'prob', render: (r) => `${probBar(r.champ, 'var(--s4)')} <b>${pp(r.champ)}</b>` },
+    ...(sim.replay ? [{ key: 'real', label: 'What happened', sort: (r) => r.real, render: (r) => (r.real === 'Champion' ? '<b>Champion</b>' : `<span class="muted">${r.real}</span>`) }] : []),
     ...(regime !== 'base' ? [{ key: 'dChamp', label: 'vs Base', num: true, title: 'Title odds here minus title odds in the Base worlds, in percentage points', render: (r) => dPct(r.dChamp, 1) }] : []),
     { key: 'champIfIn', label: 'Title if in', num: true, title: 'Title odds in the worlds where the team makes the playoffs', sort: (r) => r.champIfIn ?? -1, render: (r) => (r.playoff > 0 && r.champIfIn != null ? pp(r.champIfIn) : '–') },
     { key: 'wkMean', label: `Wk ${w0} proj`, num: true, render: (r) => (r.wkMean == null ? '–' : `${fmt1(r.wkMean)} <span class="muted small">± ${fmt1(r.wkSd)}</span>`) },
@@ -199,12 +236,13 @@ async function tabOdds(ctx, K, regime = 'base') {
       if (rid != null) { const i = idx.get(Number(rid)); for (let k = 0; k < n; k++) { const u = (t + k) % n; if (W.elim[u * W.N + i] === 9) { t = u; break; } } }
       return t;
     };
-    const who = (rid, sd) => `<span class="m-wt nm">${sd ? `<span class="seed ${sd <= P ? 'in' : ''}">${sd}</span>` : ''}<span class="nm">${esc(K.name(rid))}</span></span>`;
+    const tl = (rid) => `<a class="nm" href="#/team/${rid}">${esc(K.name(rid))}</a>`;
+    const who = (rid, sd) => `<span class="m-wt nm">${sd ? `<span class="seed ${sd <= P ? 'in' : ''}">${sd}</span>` : ''}${tl(rid)}</span>`;
     const renderWorld = (t) => {
       const d = describeWorld(sim, t, games, actual), seedOf = new Map(d.seeds.map((s) => [s.rid, s.seed]));
-      const reg = d.reg.map((wk) => `<div><h4>Week ${wk.w}${S.medianGame ? ` <span class="muted">· league median ${fmt1(wk.median)}</span>` : ''}</h4>${wk.games.map((g) => { const aw = g.sa >= g.sb; return `<div class="m-wg m-game"><span class="l ${aw ? 'w' : ''}"><span class="nm">${esc(K.name(g.a))}</span><b>${fmt1(g.sa)}</b></span><span class="muted">–</span><span class="r ${aw ? '' : 'w'}"><b>${fmt1(g.sb)}</b><span class="nm">${esc(K.name(g.b))}</span></span></div>`; }).join('')}</div>`).join('');
+      const reg = d.reg.map((wk) => `<div><h4>Week ${wk.w}${S.medianGame ? ` <span class="muted">· league median ${fmt1(wk.median)}</span>` : ''}</h4>${wk.games.map((g) => { const aw = g.sa >= g.sb; return `<div class="m-wg m-game" data-matchup="${wk.w}:${g.a}:${g.b}" title="Open this matchup"><span class="l ${aw ? 'w' : ''}">${tl(g.a)}<b>${fmt1(g.sa)}</b></span><span class="muted">–</span><span class="r ${aw ? '' : 'w'}"><b>${fmt1(g.sb)}</b>${tl(g.b)}</span></div>`; }).join('')}</div>`).join('');
       const seeds = `<div><h4>Final seeds</h4>${d.seeds.map((s) => `<div class="m-wg">${who(s.rid, s.seed)}<span class="muted">${fmt(s.wins, s.wins % 1 ? 1 : 0)} wins</span></div>`).join('')}</div>`;
-      const br = d.bracket.map((r) => `<div><h4>${roundName(sim, r.r)} <span class="muted">· Week ${r.weeks.join('–')}</span></h4>${r.matches.map((m) => { const aw = m.winner === m.a; return `<div class="m-wg m-game"><span class="l ${aw ? 'w' : ''}">${who(m.a, m.seedA)}<b>${fmt1(m.sa)}</b></span><span class="muted">–</span><span class="r ${aw ? '' : 'w'}"><b>${fmt1(m.sb)}</b>${who(m.b, m.seedB)}</span></div>`; }).join('') || '<p class="muted small">No games.</p>'}</div>`).join('');
+      const br = d.bracket.map((r) => `<div><h4>${roundName(sim, r.r)} <span class="muted">· Week ${r.weeks.join('–')}</span></h4>${r.matches.map((m) => { const aw = m.winner === m.a; return `<div class="m-wg m-game" data-matchup="${r.weeks[0]}:${m.a}:${m.b}" title="Open this matchup"><span class="l ${aw ? 'w' : ''}">${who(m.a, m.seedA)}<b>${fmt1(m.sa)}</b></span><span class="muted">–</span><span class="r ${aw ? '' : 'w'}"><b>${fmt1(m.sb)}</b>${who(m.b, m.seedB)}</span></div>`; }).join('') || '<p class="muted small">No games.</p>'}</div>`).join('');
       const FL = { 1: 'sat out', 2: 'left early' };
       const inj = worldInjuries(sim, B.wsBy, t).map((x) => `<div><h4>Week ${x.w} <span class="muted">· starters lost</span></h4>${x.list.length ? x.list.map((p) => `<div class="m-wg"><span class="m-wt nm"><span class="nm">${esc(K.pname(p.pid))}</span></span><span class="muted">${esc(K.short(p.rid))} · ${FL[p.f]}${p.was ? ` <span class="tag">${p.was === 1 ? 'out last week too' : 'hurt last week'}</span>` : ''}</span></div>`).join('') : '<div class="muted small">None</div>'}</div>`).join('');
       return `<div class="m-world-head">World ${(t + 1).toLocaleString()} of ${W.n.toLocaleString()}${d.champion != null ? ` · champion: <b>${esc(K.name(d.champion))}</b>` : ''}</div><div class="m-world-grid">${reg}${seeds}${br}</div>${inj ? `<h3 class="m-sub">Injuries in this world</h3><div class="m-world-grid">${inj}</div>` : ''}`;
@@ -220,9 +258,9 @@ async function tabOdds(ctx, K, regime = 'base') {
   return {
     html: `${tiles}
     ${section('Playoff and title odds', `${REG[regime][2]} · ${sim.trials.toLocaleString()} worlds`, `<div class="filters">${seg(Object.entries(REG).map(([k, v]) => [k, v[0]]), regime, (k) => `#/playoffs/odds/${k}`)}</div>${table.html}${lede}`)}
-    ${section('Seed distribution', 'Percent chance of each final seed · line marks the playoff cut', seedHeat)}
+    ${sim.replay ? section('Going into each round', 'Title chance with everything known before that round kicked off', `<div id="m-rounds"><div class="loading">Replaying the playoffs from each round…</div></div>`) : section('Seed distribution', 'Percent chance of each final seed · line marks the playoff cut', seedHeat)}
     ${extra}`,
-    mount: () => { table.mount(); mountWorld?.(); },
+    mount: () => { table.mount(); mountWorld?.(); if (sim.replay) roundByRound(ctx, K, B, real); },
   };
 }
 
@@ -511,12 +549,14 @@ export async function modelTab(ctx, tab, a, b) {
       const K = kit(ctx, mc);
       note = `<p class="muted small">This tab is a saved snapshot from the Antigravity model, as of ${esc(mc.as_of)}. It is not live and is not built from the simulation. Rerun <code>tools/sync_model.sh</code> to refresh.${K.live ? '' : ' Team data is for the 2026 season.'}</p>`;
       out = await tabInjuries(ctx, K, mc, a, b);
-    } else if (!ctx.canSim()) {
+    } else if (!ctx.canWorlds()) {
       out = section('Nothing left to simulate', '', `<p class="muted">${ctx.S.complete ? 'This season is finished, so there are no remaining games to build worlds from.' : 'Worlds are built once at least one week has been played.'}</p>`);
     } else {
       const K = kit(ctx, null), sim = await ctx.sim(ctx.S);
       const w0 = sim.weeks[0], w1 = sim.weeks[sim.weeks.length - 1];
-      note = `<p class="muted small">Built from ${sim.trials.toLocaleString()} worlds. Each world is one complete version of the rest of the season, played in order: the NFL games of Week ${w0} snap by snap${w1 > w0 ? `, then Week ${w0 + 1} starting from the injuries that world's Week ${w0} left behind, and so on to Week ${w1}` : ''}. Every fantasy lineup is scored from those same games, then the standings and the bracket are settled. Rerun a week in <a href="#/weeklysim">Weekly Simulation</a> and these numbers follow.</p>`;
+      note = sim.replay
+        ? `<p class="muted small">The ${esc(String(ctx.S.season))} playoffs, replayed ${sim.trials.toLocaleString()} times from the moment they began: the real seeds and bracket, each team's roster and highest-projected lineup as of Week ${w0}, and that week's pre-game projections. Each world plays the NFL games of Weeks ${w0}–${w1} snap by snap, in order, with no knowledge of what actually happened. Use "No injuries" below to replay them with nobody getting hurt.</p>`
+        : `<p class="muted small">Built from ${sim.trials.toLocaleString()} worlds. Each world is one complete version of the rest of the season, played in order: the NFL games of Week ${w0} snap by snap${w1 > w0 ? `, then Week ${w0 + 1} starting from the injuries that world's Week ${w0} left behind, and so on to Week ${w1}` : ''}. Every fantasy lineup is scored from those same games, then the standings and the bracket are settled. Rerun a week in <a href="#/weeklysim">Weekly Simulation</a> and these numbers follow.</p>`;
       out = await { odds: tabOdds, paths: tabPaths, dependency: tabDependency, projections: tabProjections, lineup: tabLineup }[tab](ctx, K, a, b);
     }
   } catch (e) {

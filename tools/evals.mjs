@@ -17,6 +17,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { runSim, MARKETS, marketDist } from '../js/simcore.js';
+import { TC, NTC } from '../js/pbp.js';
+import { tendencyUrl, parseByTeam, goTendencies } from '../js/tendencies.js';
+import { buildEquity, applyEquity } from '../js/equity.js';
 import { buildVolModel, targetCv, spreadMult, outProb, SPREAD_K } from '../js/volatility.js';
 import { loadWeekMarket, matchAthletes, summarizeProps, MEDIAN_MARKETS } from '../js/props.js';
 import { CONFIG } from '../js/config.js';
@@ -68,7 +71,18 @@ const volModelFor = (through) => buildVolModel(WT.map((wt, k) => ({ wt, weeks: A
 // Append :k to scale, e.g. --variants site:1.1,plain,curve:1.06
 const VARIANTS = arg('variants', QUICK ? 'site' : 'site,plain').split(',');
 const MAIN = VARIANTS[0];
+// Team fourth-down tendencies. To stay free of hindsight the backtest uses last season's record only
+// (the site also folds in the current season to date). --tend none switches them off.
+const TEND = arg('tend', 'prev');
+// --equity 0..1: how much of each player's share of targets, carries and red-zone work comes from his
+// history on the team rather than his projection (1 = the site's setting, 0 = projections only)
+const EQUITY = Number(arg('equity', 1));
+const equityFor = (w) => buildEquity(Array.from({ length: w - 1 }, (_, i) => stats[`${SEASON}:${i + 1}`] || []), Array.from({ length: 18 }, (_, i) => stats[`${Number(SEASON) - 1}:${i + 1}`] || []));
+const prevTeams = TEND === 'none' ? null : await cached(tendencyUrl(Number(SEASON) - 1));
+const tend = prevTeams ? goTendencies(null, parseByTeam(prevTeams), { prevW: 1, level: false }) : {};
 const recs = Object.fromEntries(VARIANTS.map((v) => [v, []])), propRows = [], gameRows = [], avail = { n: 0, dnp: 0, simSit: 0 };
+const teamAgg = {};
+const rates = { n: 0, GO: 0, PUNT: 0, FGA: 0, KNEEL: 0, SPIKE: 0, TMO: 0, PLAYS: 0 };
 let lastModel = null;
 for (let w = FROM; w <= TO; w++) {
   const t0 = Date.now();
@@ -77,6 +91,8 @@ for (let w = FROM; w <= TO; w++) {
   const model = volModelFor(w - 1); lastModel = model;
   const games = schedule.filter((g) => g.week === w).map((g) => ({ id: g.game_id, home: g.home, away: g.away, date: g.date }));
   const espnToPid = matchAthletes(market.athletes, sleeperPlayers);
+  const eqW = EQUITY ? equityFor(w) : null;
+  const sleeperPts = new Map((proj || []).map((r) => [r.player_id, scorePts(r.stats)])); // Sleeper's own number, whatever the shares do
   for (const variant of VARIANTS) {
     const rows = (proj || []).filter((r) => r.team && POS.has(r.player?.position)).map((r) => {
       const pos = r.player.position, pts = scorePts(r.stats);
@@ -84,10 +100,11 @@ for (let w = FROM; w <= TO; w++) {
       return { pid: r.player_id, pos, name: `${r.player.first_name} ${r.player.last_name}`, team: r.team, s: r.stats || {}, cvT: kind === 'curve' ? targetCv(model, pos, pts, r.player_id, Number(kk) || 1) : 0,
         vol: kind === 'site' ? spreadMult(model, r.player_id, k) : kind === 'wide' ? k : 1, out: outProb(pos, null, 0, { known: true }) };
     });
-    const out = runSim({ games, rows, scoring, forecasts: {}, trials: TRIALS, seed: 1000 + w * 7919, vegasW: 0 });
+    const out = runSim({ games, rows: applyEquity(rows, eqW, { weight: EQUITY }), scoring, tend, forecasts: {}, trials: TRIALS, seed: 1000 + w * 7919, vegasW: 0 });
     const N = out.trials;
     out.players.forEach((p, i) => {
-      if (p.generic || !p.pid || p.projPts < 5) return;
+      const sp = sleeperPts.get(p.pid) ?? p.projPts;
+      if (p.generic || !p.pid || sp < 5) return;
       const a = actual.get(p.pid);
       if (variant === MAIN) { avail.n++; if (!a) avail.dnp++; let s = 0; for (let t = 0; t < N; t++) if (out.fl[i * N + t] === 1) s++; avail.simSit += s / N; }
       if (!a) return;
@@ -96,7 +113,7 @@ for (let w = FROM; w <= TO; w++) {
       const act = scorePts(a), q = (f) => v[Math.min(v.length - 1, Math.floor(f * (v.length - 1)))];
       let below = 0; while (below < v.length && v[below] < act) below++;
       const m = mean(v), sdv = Math.sqrt(mean(v.map((x) => (x - m) ** 2)));
-      recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, proj: p.projPts, act, pit: below / v.length, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
+      recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, proj: sp, act, pit: below / v.length, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
     });
     if (variant !== MAIN) continue;
     const idxOf = new Map(); out.players.forEach((p, i) => { if (p.pid) idxOf.set(p.pid, i); });
@@ -110,8 +127,19 @@ for (let w = FROM; w <= TO; w++) {
     }
     out.games.forEach((g, gi) => {
       const ev = market.events.find((e) => e.home === g.home); if (!ev) return;
-      const hs = out.gtc[gi * 2 * 12 + 5] / N, as = out.gtc[gi * 2 * 12 + 12 + 5] / N;
-      gameRows.push({ w, home: g.home, away: g.away, simTotal: hs + as, simSpread: as - hs, total: ev.total, spread: ev.spread, actTotal: ev.homeScore != null ? ev.homeScore + ev.awayScore : null, actSpread: ev.homeScore != null ? ev.awayScore - ev.homeScore : null });
+      const b = gi * 2 * NTC, hs = out.gtc[b + TC.PTS] / N, as = out.gtc[b + NTC + TC.PTS] / N;
+      for (const k of ['GO', 'PUNT', 'FGA', 'KNEEL', 'SPIKE', 'TMO', 'PLAYS']) rates[k] += (out.gtc[b + TC[k]] + out.gtc[b + NTC + TC[k]]) / N;
+      rates.n += 2;
+      // the winner: how often the home team won across the simulations, and where the real score fell
+      const H = out.gh.subarray(gi * N, (gi + 1) * N), A = out.ga.subarray(gi * N, (gi + 1) * N);
+      let pHome = 0; for (let t = 0; t < N; t++) pHome += H[t] > A[t] ? 1 : H[t] === A[t] ? 0.5 : 0;
+      pHome /= N;
+      const qs = (arr, f) => { const v = Float64Array.from(arr).sort(); return v[Math.floor(f * (N - 1))]; };
+      // mean and spread of each side's score, the margin and the total across the simulations
+      const ms = (f) => { let a = 0, b = 0; for (let t = 0; t < N; t++) { const v = f(t); a += v; b += v * v; } a /= N; return [a, Math.sqrt(Math.max(1e-9, b / N - a * a))]; };
+      const dist = { h: ms((t) => H[t]), a: ms((t) => A[t]), m: ms((t) => H[t] - A[t]), tot: ms((t) => H[t] + A[t]) };
+      for (const [ab, k] of [[g.home, b], [g.away, b + NTC]]) { const T = (teamAgg[ab] ||= { g: 0, go: 0, punt: 0, fga: 0, pts: 0, act: 0, na: 0 }); T.g++; T.go += out.gtc[k + TC.GO] / N; T.punt += out.gtc[k + TC.PUNT] / N; T.fga += out.gtc[k + TC.FGA] / N; T.pts += out.gtc[k + TC.PTS] / N; const sc = ab === g.home ? ev.homeScore : ev.awayScore; if (sc != null) { T.act += sc; T.na++; } }
+      gameRows.push({ w, home: g.home, away: g.away, pHome, dist, hR: [qs(H, 0.1), qs(H, 0.9)], aR: [qs(A, 0.1), qs(A, 0.9)], homeScore: ev.homeScore ?? null, awayScore: ev.awayScore ?? null, simTotal: hs + as, simSpread: as - hs, total: ev.total, spread: ev.spread, actTotal: ev.homeScore != null ? ev.homeScore + ev.awayScore : null, actSpread: ev.homeScore != null ? ev.awayScore - ev.homeScore : null });
     });
   }
   console.log(`  week ${w}: ${games.length} games, ${market.props.length} prop lines, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
@@ -148,7 +176,41 @@ const gamesOut = gl.length ? {
   favSim: r3(mean(gl.filter((g) => g.actSpread !== 0).map((g) => (Math.sign(g.simSpread) === Math.sign(g.actSpread) ? 1 : 0)))), favLine: r3(mean(gl.filter((g) => g.actSpread !== 0 && g.spread !== 0).map((g) => (Math.sign(g.spread) === Math.sign(g.actSpread) ? 1 : 0)))),
   corrTotal: r3((() => { const a = gl.map((g) => g.simTotal), b = gl.map((g) => g.total), ma = mean(a), mb = mean(b); let sab = 0, saa = 0, sbb = 0; a.forEach((x, i) => { sab += (x - ma) * (b[i] - mb); saa += (x - ma) ** 2; sbb += (b[i] - mb) ** 2; }); return sab / Math.sqrt(saa * sbb); })()),
 } : null;
+// ---- winners: Brier score of the simulated home-win chance against who actually won.
+// 0 is perfect, 0.25 is a coin flip. The betting line's implied chance is the bar to measure against.
+const phi = (z) => { const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2), y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z / 2); return z >= 0 ? (1 + y) / 2 : (1 - y) / 2; };
+const wr = gameRows.filter((g) => g.homeScore != null && g.awayScore != null).map((g) => ({ ...g, y: g.homeScore > g.awayScore ? 1 : g.homeScore === g.awayScore ? 0.5 : 0, pLine: g.spread != null ? phi(-g.spread / 13.5) : null }));
+const brier = (a, f) => mean(a.map((g) => (f(g) - g.y) ** 2));
+const logloss = (a, f) => mean(a.map((g) => { const p = Math.min(0.99, Math.max(0.01, f(g))); return -(g.y * Math.log(p) + (1 - g.y) * Math.log(1 - p)); }));
+const wl = wr.filter((g) => g.pLine != null), homeRate = mean(wr.map((g) => g.y));
+const winners = wr.length ? {
+  n: wr.length, brier: r3(brier(wr, (g) => g.pHome)), logLoss: r3(logloss(wr, (g) => g.pHome)), coinFlip: 0.25, homeRate: r3(homeRate), brierHomeRate: r3(brier(wr, () => homeRate)),
+  nLine: wl.length, brierSimLined: r3(brier(wl, (g) => g.pHome)), brierLine: r3(brier(wl, (g) => g.pLine)), logLossLine: r3(logloss(wl, (g) => g.pLine)),
+  pickedWinner: r3(mean(wr.filter((g) => g.y !== 0.5 && g.pHome !== 0.5).map((g) => ((g.pHome > 0.5) === (g.y === 1) ? 1 : 0)))),
+  reliability: [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]].map(([lo, hi]) => { const a = wr.filter((g) => g.pHome >= lo && g.pHome < hi); return { lo, hi: Math.min(1, hi), n: a.length, sim: r3(mean(a.map((g) => g.pHome))), actual: r3(mean(a.map((g) => g.y))) }; }),
+  scoreIn80: r3(mean(wr.flatMap((g) => [g.homeScore >= g.hR[0] && g.homeScore <= g.hR[1] ? 1 : 0, g.awayScore >= g.aR[0] && g.awayScore <= g.aR[1] ? 1 : 0]))),
+  scoreBelow10: r3(mean(wr.flatMap((g) => [g.homeScore < g.hR[0] ? 1 : 0, g.awayScore < g.aR[0] ? 1 : 0]))), scoreAbove90: r3(mean(wr.flatMap((g) => [g.homeScore > g.hR[1] ? 1 : 0, g.awayScore > g.aR[1] ? 1 : 0]))),
+} : null;
+// ---- is the simulated spread the right width? z = typical miss measured in simulated standard
+// deviations: 1.0 means the ranges are as wide as reality, above 1 too narrow, below 1 too wide.
+const zOf = (pairs) => r3(Math.sqrt(mean(pairs.map(([act, [m, sd]]) => ((act - m) / sd) ** 2))));
+const sdOf = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
+const tA = Object.values(teamAgg).filter((T) => T.na >= 4);
+const realShare = Object.fromEntries(Object.entries(parseByTeam(await cached(tendencyUrl(SEASON)) || {})).map(([k, t]) => [k, t.go / Math.max(1, t.go + t.punt + t.fga)]));
+const shareTeams = Object.entries(teamAgg).filter(([k]) => realShare[k] != null);
+const spread = wr.length ? {
+  zScore: zOf(wr.flatMap((g) => [[g.homeScore, g.dist.h], [g.awayScore, g.dist.a]])), zMargin: zOf(wr.map((g) => [g.homeScore - g.awayScore, g.dist.m])), zTotal: zOf(wr.map((g) => [g.homeScore + g.awayScore, g.dist.tot])),
+  sdScoreSim: r3(mean(wr.flatMap((g) => [g.dist.h[1], g.dist.a[1]]))), sdMarginSim: r3(mean(wr.map((g) => g.dist.m[1]))),
+  // how different teams are from each other: points per game, and the share of fourth downs they go for
+  teamPtsSdSim: r3(sdOf(tA.map((T) => T.pts / T.g))), teamPtsSdReal: r3(sdOf(tA.map((T) => T.act / T.na))),
+  goShareSdSim: r3(sdOf(shareTeams.map(([, T]) => T.go / (T.go + T.punt + T.fga)))), goShareSdReal: r3(sdOf(shareTeams.map(([k]) => realShare[k]))),
+} : null;
+const perTeamGame = Object.fromEntries(Object.entries(rates).filter(([k]) => k !== 'n').map(([k, v]) => [k, r3(v / Math.max(1, rates.n))]));
+// the same rates in real games this season (ESPN team totals), for the three ESPN publishes
+const realTeams = Object.values(parseByTeam(await cached(tendencyUrl(SEASON), { fresh: true }) || {})), rg = realTeams.reduce((a, t) => a + t.games, 0);
+const perTeamGameReal = rg ? { GO: r3(realTeams.reduce((a, t) => a + t.go, 0) / rg), PUNT: r3(realTeams.reduce((a, t) => a + t.punt, 0) / rg), FGA: r3(realTeams.reduce((a, t) => a + t.fga, 0) / rg) } : null;
 const result = {
+  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY,
   season: SEASON, from: FROM, to: TO, trials: TRIALS, k: K, at: new Date().toISOString(),
   players, props: { ...props, markets: props.markets.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? r3(v) : v]))), brier: r3(props.brier), leanRight: r3(props.leanRight), pOver: r3(props.pOver), near: r3(props.near) },
   games: gamesOut, availability: { n: avail.n, didNotPlay: r3(avail.dnp / Math.max(1, avail.n)), simulated: r3(avail.simSit / Math.max(1, avail.n)) },
@@ -171,6 +233,13 @@ for (const m of result.props.markets) console.log(`${m.label.padEnd(24)} n=${Str
 console.log(`yardage/volume props: n=${props.n}, played ${props.played}, sim P(over) avg ${(props.pOver * 100).toFixed(1)}%, lines actually went over ${(props.lineOverRate * 100).toFixed(1)}%, Brier ${props.brier?.toFixed(4)} (coin flip 0.2500), sim leans right ${(props.leanRight * 100).toFixed(1)}% of ${props.leans}`);
 console.log('reliability:', props.reliability.map((b) => `[${b.lo}-${b.hi}) n=${b.n} sim ${b.sim} actual ${b.actual}`).join(' | '));
 if (gamesOut) console.log(`\n== Games == n=${gamesOut.n}  avg total: sim ${gamesOut.simTotal} line ${gamesOut.lineTotal} actual ${gamesOut.actTotal} | total error vs actual: sim ${gamesOut.maeSimActual} line ${gamesOut.maeLineActual} | sim vs line ${gamesOut.maeSimLine} (corr ${gamesOut.corrTotal}) | spread error vs actual: sim ${gamesOut.spreadSimActual} line ${gamesOut.spreadLineActual} | winner: sim ${gamesOut.favSim} line ${gamesOut.favLine}`);
+if (winners) {
+  console.log(`\n== Winners == n=${winners.n}  Brier: sim ${winners.brier} | coin flip 0.250 | always the home rate (${winners.homeRate}) ${winners.brierHomeRate} | games with a line (n=${winners.nLine}): sim ${winners.brierSimLined} vs betting line ${winners.brierLine} | log loss sim ${winners.logLoss} line ${winners.logLossLine} | sim favourite won ${(winners.pickedWinner * 100).toFixed(1)}%`);
+  console.log('reliability (sim home-win chance -> how often home won):', winners.reliability.map((b) => `[${b.lo}-${b.hi}) n=${b.n} sim ${b.sim} actual ${b.actual}`).join(' | '));
+  console.log(`real team scores inside the simulated 10th-90th percentile range: ${(winners.scoreIn80 * 100).toFixed(1)}% (below ${(winners.scoreBelow10 * 100).toFixed(1)}%, above ${(winners.scoreAbove90 * 100).toFixed(1)}%)`);
+}
+if (spread) console.log(`spread check (1.00 = as wide as reality, below 1 = too wide): team score z ${spread.zScore}, margin z ${spread.zMargin}, total z ${spread.zTotal} | sim sd: score ${spread.sdScoreSim}, margin ${spread.sdMarginSim} | between teams: points per game sd sim ${spread.teamPtsSdSim} real ${spread.teamPtsSdReal}; fourth-down try share sd sim ${spread.goShareSdSim} real ${spread.goShareSdReal}`);
+console.log('per team per game (sim):', Object.entries(perTeamGame).map(([k, v]) => `${k} ${v}`).join('  '), '| real:', JSON.stringify(perTeamGameReal));
 console.log(`\nAvailability: of ${avail.n} players projected for 5+, ${(100 * avail.dnp / avail.n).toFixed(1)}% did not play (simulated ${(100 * avail.simSit / avail.n).toFixed(1)}%)`);
 console.log(`Volatility model: ${result.volModel.pairs} season pairs, year-to-year persistence r=${result.volModel.persistence}, betas ${result.volModel.beta.join(', ')}`);
 console.log(JSON.stringify(result.volModel.curve));
