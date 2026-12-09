@@ -31,9 +31,19 @@ function fromSleeper(br) {
 
 /**
  * Monte Carlo over the rest of the regular season and the championship bracket.
- * dists[w][rid] = { mean, sd } for every week still to be played.
+ * dists[w][rid] = { mean, sd, score? } for every week still to be played. When a
+ * week carries `score` (that team's fantasy score in each play-by-play
+ * simulation of the week's NFL games), each simulated season picks one of those
+ * simulated weeks at random and every team takes its score from that same week,
+ * so teams that share or oppose NFL players rise and fall together. Weeks
+ * without it fall back to an independent normal draw.
+ *
+ * Every simulated season is a "world". With mode 'worlds' (the default) each one is recorded:
+ * which simulated version of each week it used, every team's wins and seed, who met whom in
+ * the bracket and who won. mode 'uncorrelated' gives every team its own random version of
+ * each week (teams no longer rise and fall together); mode 'naive' draws plain bell curves.
  */
-export function simulate(S, A, dists, { trials = 20000, seed = 20261208 } = {}) {
+export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 'worlds' } = {}) {
   const R = rng(seed);
   const teams = S.teams.map((t) => t.rid);
   const N = teams.length;
@@ -59,6 +69,7 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208 } = {}) 
     if (w <= S.completed) { const row = (S.matchups[w] || []).find((x) => x.roster_id === rid); return row?.points || 0; }
     const d = dists[w]?.[rid];
     if (!d) return 0;
+    if (mode !== 'naive' && d.score?.length) return d.score[mode === 'uncorrelated' ? Math.floor(R.u() * d.score.length) : pickIdx[w] % d.score.length];
     return Math.max(0, d.mean + d.sd * R.normal());
   };
 
@@ -70,7 +81,21 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208 } = {}) 
   const byes = P === 6 ? 2 : 0;
   const order = new Array(N);
 
+  const simWeeks = Object.keys(dists).map(Number).filter((w) => w > S.completed);
+  const pickIdx = {};
+  const simmed = simWeeks.filter((w) => Object.values(dists[w] || {}).some((d) => d?.score?.length));
+  const lenW = Object.fromEntries(simWeeks.map((w) => [w, Object.values(dists[w] || {}).find((d) => d?.score?.length)?.score.length || 0]));
+  // A world is one run of the weekly simulations from start to finish: world t is simulation t of
+  // every remaining week, and simulation t of a week starts from what happened in simulation t of the
+  // week before (see play() in simcore.js). So there are exactly as many worlds as simulations.
+  const chainLen = Math.max(0, ...Object.values(lenW)), chained = mode === 'worlds' && chainLen > 0;
+  if (chained) trials = chainLen;
+  const rounds = [...new Set(bracket.filter((m) => !m.p || m.p === 1).map((m) => m.r))].sort((a, b) => a - b).map((r) => ({ r, weeks: roundWeeks(r) }));
+  const worlds = { n: trials, N, weeks: simWeeks, pick: Object.fromEntries(simWeeks.map((w) => [w, new Uint16Array(trials)])),
+    seed: new Uint8Array(trials * N), wins2: new Uint8Array(trials * N), elim: new Uint8Array(trials * N),
+    opp: Object.fromEntries(rounds.map(({ r }) => [r, new Int8Array(trials * N).fill(-1)])) };
   for (let t = 0; t < trials; t++) {
+    for (const w of simWeeks) { pickIdx[w] = chained ? t : Math.floor(R.u() * 1e9); if (lenW[w]) worlds.pick[w][t] = pickIdx[w] % lenW[w]; }
     const W = baseW.slice(), PF = basePF.slice();
     const key = new Array(N).fill('');
     for (const w of regWeeks) {
@@ -94,7 +119,7 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208 } = {}) 
     for (let i = 0; i < N; i++) { order[i] = i; winsSum[i] += W[i]; }
     order.sort((a, b) => W[b] - W[a] || PF[b] - PF[a]);
     const seedOf = new Array(N);
-    order.forEach((ti, k) => { seedOf[ti] = k + 1; seedCt[ti][k]++; });
+    order.forEach((ti, k) => { seedOf[ti] = k + 1; seedCt[ti][k]++; worlds.seed[t * N + ti] = k + 1; worlds.wins2[t * N + ti] = Math.round(W[ti] * 2); });
     for (let k = 0; k < P; k++) po[order[k]]++;
     for (let k = 0; k < byes; k++) bye[order[k]]++;
     if (firstW) for (let i = 0; i < N; i++) {
@@ -126,17 +151,19 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208 } = {}) 
         l = w === a ? b : a;
       }
       res[m.m] = { w, l };
-      if (!m.p || m.p === 1) { if (!elim[l]) elim[l] = m.r; }
+      if (!m.p || m.p === 1) { if (!elim[l]) elim[l] = m.r; worlds.opp[m.r][t * N + a] = b; worlds.opp[m.r][t * N + b] = a; }
       if (m.p === 1) { champion = w; runnerUp = l; }
     }
     if (champion != null) { champ[champion]++; fin[champion]++; fin[runnerUp]++; elim[champion] = 99; }
+    // 0 = missed the playoffs, r = lost in round r, 9 = champion
+    for (let k = 0; k < P; k++) { const ti = order[k]; worlds.elim[t * N + ti] = elim[ti] === 99 ? 9 : elim[ti]; }
     // ---- draft order: non-playoff teams worst seed first, then by playoff exit round ----
     const nonPo = order.slice(P).reverse();
     const poTeams = order.slice(0, P).sort((a, b) => (elim[a] || 0) - (elim[b] || 0) || seedOf[b] - seedOf[a]);
     [...nonPo, ...poTeams].forEach((ti, k) => { pickCt[ti][k]++; });
   }
 
-  const out = { trials, teams, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket, byes, P, byRid: {} };
+  const out = { trials, teams, mode, chained, worlds, rounds, simmedWeeks: simmed, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket, byes, P, byRid: {} };
   teams.forEach((rid, i) => {
     out.byRid[rid] = {
       seed: Array.from(seedCt[i], (x) => x / trials),

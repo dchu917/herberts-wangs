@@ -27,7 +27,7 @@ function openDb() {
     r.onerror = () => rej(r.error);
   });
 }
-async function idbGet(key) {
+export async function idbGet(key) {
   try {
     const db = await openDb();
     return await new Promise((res) => {
@@ -37,7 +37,7 @@ async function idbGet(key) {
     });
   } catch { return undefined; }
 }
-async function idbSet(key, value) {
+export async function idbSet(key, value) {
   try {
     const db = await openDb();
     db.transaction(STORE, 'readwrite').objectStore(STORE).put(value, key);
@@ -93,6 +93,9 @@ export const api = {
   losers: (id) => get(`/v1/league/${id}/losers_bracket`),
   schedule: (season) => get(`/schedule/nfl/regular/${season}`),
   projections: (season, w) => get(`/projections/nfl/${season}/${w}?season_type=regular&${POS_Q}`),
+  weekStats: (season, w) => get(`/stats/nfl/${season}/${w}?season_type=regular&position[]=QB&position[]=RB&position[]=WR&position[]=TE`),
+  // not kept in memory: used to read several seasons of game logs once, then discarded
+  weekStatsOnce: (season, w) => fetch(`${BASE}/stats/nfl/${season}/${w}?season_type=regular&position[]=QB&position[]=RB&position[]=WR&position[]=TE`).then((r) => (r.ok ? r.json() : null)),
   seasonStats: (season) => get(`/stats/nfl/${season}?season_type=regular&${POS_Q}`),
   seasonProjections: (season) => get(`/projections/nfl/${season}?season_type=regular&${POS_Q}`),
   playerWeeks: (pid, season) => get(`/stats/nfl/player/${pid}?season_type=regular&season=${season}&grouping=week`),

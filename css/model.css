@@ -1,0 +1,42 @@
+/* Model section styles */
+.m-head { margin-bottom: 6px; }
+.m-head .m-tabs { margin: 0 0 10px; }
+.m-head code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
+.m-head + .card, .m-head + .tiles { border-top: 0; }
+.m-head + .tiles { margin-top: 18px; }
+.m-lede { max-width: 860px; margin: 0 0 14px; }
+.m-sub { margin: 22px 0 10px; }
+.m-grid { border-top: 0; margin-top: 4px; }
+.m-wrap { white-space: normal; }
+td.m-wrap, td .m-wrap { min-width: 180px; max-width: 360px; display: table-cell; }
+td .m-wrap { display: inline-block; }
+.m-pl { white-space: nowrap; }
+.m-me { color: var(--accent); font-weight: 700; }
+/* focused team: thin accent rule on the left of its row */
+table.data tr.me > td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+table.data tr.me > td:first-child .chip-name { color: var(--accent); }
+table.heat td.m-future { color: var(--text-2); font-weight: 500; background: var(--surface); }
+table.heat td.self { background: transparent; }
+.m-seeds td.small { white-space: normal; min-width: 150px; }
+.card .filters .seg a { font-size: 12.5px; }
+
+/* worlds */
+.m-vs { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.m-worldbar { align-items: center; gap: 12px; }
+.m-worldbar select { background: var(--surface-2); color: var(--text); border: 1px solid var(--border, var(--surface-3)); border-radius: 8px; padding: 5px 8px; font: inherit; margin-left: 6px; }
+.m-world-head { font-size: 13px; color: var(--text-2); margin: 6px 0 10px; }
+.m-world-head b { color: var(--text); }
+.m-world-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px 28px; }
+.m-world-grid h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-2); margin: 0 0 8px; font-weight: 700; }
+.m-world-grid h4 .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.m-wg { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; color: var(--text-2); border-bottom: 1px solid var(--surface-2); }
+.m-wg .w { color: var(--text); }
+.m-wg .w b { color: var(--accent); }
+.m-wt { display: inline-flex; align-items: center; gap: 6px; }
+.m-wt .seed { width: 18px; height: 18px; font-size: 10.5px; border-radius: 5px; }
+.m-game { display: grid; grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr); }
+.m-game .l, .m-game .r { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.m-game .r { justify-content: flex-end; }
+.m-game .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.m-game b { flex: none; }
+.m-wt .seed { flex: none; }

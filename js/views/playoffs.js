@@ -65,11 +65,11 @@ export default async function playoffs(ctx) {
   }
 
   return {
-    html: `<div class="card"><div class="card-head"><h2>Playoff odds</h2><span class="muted">${sim.trials.toLocaleString()} simulations of Weeks ${S.completed + 1}–${S.lastWeek}</span></div>${table.html}</div>
+    html: `<div class="card"><div class="card-head"><h2>Playoff odds</h2><span class="muted">${sim.trials.toLocaleString()} seasons replayed from play-by-play simulations of the NFL games in Weeks ${S.completed + 1}–${S.lastWeek}</span></div>${table.html}</div>
     ${stake}
     <div class="card"><div class="card-head"><h2>Seed distribution</h2><span class="muted">Percent chance of finishing in each seed · line marks the playoff cut</span></div>${seedHeat}</div>
     <div class="card"><div class="card-head"><h2>Bracket</h2></div>${bracket}</div>
-    <p class="muted small">How the model works is on the <a href="#/about">About</a> page.</p>`,
+    <p class="muted small">${sim.simmedWeeks?.length ? `Each remaining week (${sim.simmedWeeks.join(', ')}) is first simulated game by game in the <a href="#/weeklysim">Weekly Simulation</a>; a season here picks one simulated version of each week and plays out the standings and bracket. ` : ''}More detail is on the <a href="#/about">About</a> page.</p>`,
     mount: table.mount,
   };
 }

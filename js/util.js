@@ -119,6 +119,18 @@ export function rng(seed = 12345) {
   return { u, normal };
 }
 
+// Chance team a outscores team b. Uses the simulated scores (same simulated
+// NFL games for both teams) when the week has been simulated, else a normal approximation.
+export function winProb(a, b) {
+  if (!a || !b) return null;
+  if (a.score && b.score && a.score.length === b.score.length && a.score.length) {
+    let w = 0; const n = a.score.length;
+    for (let i = 0; i < n; i++) { const x = a.score[i], y = b.score[i]; if (x > y) w += 1; else if (x === y) w += 0.5; }
+    return w / n;
+  }
+  return normCdf((a.mean - b.mean) / Math.sqrt(a.sd ** 2 + b.sd ** 2 || 1));
+}
+
 // Normal CDF (Abramowitz–Stegun) for quick win probabilities.
 export function normCdf(x) {
   const t = 1 / (1 + 0.2316419 * Math.abs(x));

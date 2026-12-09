@@ -3,12 +3,13 @@ import { clearCache, getPlayers } from './api.js';
 import { discoverSeasons, loadSeason, clearSeasonCache, loadPlayerWeeks, loadSeasonStats } from './data.js';
 import { computeSeason, projectWeek, projectFutureWeek } from './analytics.js';
 import { simulate } from './sim.js';
+import { runWeek, makeFeed, DEFAULT_TRIALS } from './weeksim.js';
 import { initTooltips, lineChart } from './charts.js';
 import { esc, fmt1, headshot, posBadge, teamChip, mean } from './util.js';
-import { views, NAV } from './views/index.js';
+import { views, NAV, SECTION, TITLES, HOME } from './views/index.js';
 
 const $ = (s) => document.querySelector(s);
-const ctx = { seasons: [], seasonId: null, S: null, A: null, players: null, simCache: new Map(), weekCache: new Map() };
+const ctx = { seasons: [], seasonId: null, S: null, A: null, players: null, simCache: new Map(), weekCache: new Map(), wsCache: new Map(), wsFeed: new Map(), wsTrials: DEFAULT_TRIALS };
 
 // ---- shared, cached computations ----
 ctx.analytics = (S = ctx.S) => {
@@ -20,25 +21,86 @@ ctx.projectWeek = (w, S = ctx.S) => {
   const key = `pw:${S.id}:${w}`;
   if (!ctx.weekCache.has(key)) {
     const A = ctx.analytics(S);
-    const p = w === S.curWeek ? projectWeek(S, ctx.players, A, w) : projectFutureWeek(S, ctx.players, A, w);
+    const base = w === S.curWeek ? projectWeek(S, ctx.players, A, w) : projectFutureWeek(S, ctx.players, A, w);
+    // Team averages, spreads and scores come from simulated NFL games; the
+    // projection-based numbers stay only as a fallback if a week cannot be simulated.
+    const p = (async () => {
+      const out = await base;
+      if (!S.isCurrent || w <= S.completed) return out;
+      try {
+        const ws = await ctx.weekSim(w, { S });
+        if (!ws.empty) for (const x of ws.teams) { const o = (out[x.rid] ||= {}); o.mean = x.mean; o.sd = x.sd; o.score = x.score; o.pMed = x.pMed; o.sim = true; }
+      } catch (e) { console.warn(`Week ${w} simulation failed; using projections instead`, e); }
+      return out;
+    })();
     ctx.weekCache.set(key, p);
     p.catch(() => ctx.weekCache.delete(key));
   }
   return ctx.weekCache.get(key);
 };
-ctx.sim = (S = ctx.S) => {
-  if (!ctx.simCache.has(S.id)) {
+// Play-by-play simulation of one week (shared by Matchups, Standings, Playoffs and Weekly Simulation).
+ctx.weekSim = (w, { S = ctx.S, force = false, trials, onProgress, variant = '' } = {}) => {
+  const key = `${S.id}:${w}${variant ? `:${variant}` : ''}`;
+  // every week of a season has to use the same number of simulations (simulation i continues simulation i)
+  if (trials && trials !== ctx.wsTrials) {
+    ctx.wsTrials = trials;
+    for (const k of [...ctx.wsCache.keys()]) if (k.startsWith(`${S.id}:`)) ctx.wsCache.delete(k);
+    for (const k of [...ctx.weekCache.keys()]) if (k.startsWith(`pw:${S.id}:`)) ctx.weekCache.delete(k);
+    for (const k of [...ctx.simCache.keys()]) if (String(k).startsWith(`${S.id}|`)) ctx.simCache.delete(k);
+  }
+  if (force || !ctx.wsCache.has(key)) {
+    // a week still to be played continues from the week before it
+    const first = S.curWeek || S.completed + 1;
+    const pKey = `${S.id}:${w - 1}${variant ? `:${variant}` : ''}`;
+    const prior = S.isCurrent && w > first && w > S.completed + 1 ? ctx.weekSim(w - 1, { S, variant }) : null;
+    const feed = makeFeed(), priorFeed = prior ? ctx.wsFeed.get(pKey) || null : null;
+    ctx.wsFeed.set(key, feed);
+    const note = document.querySelector('#content .loading');
+    if (note && !onProgress) note.lastChild.textContent = 'Simulating NFL games play by play…';
+    const p = runWeek(ctx, S, w, { trials: ctx.wsTrials, force, seed: force ? (Math.random() * 2 ** 32) >>> 0 : undefined, onProgress, variant, prior, feed, priorFeed });
+    p.then(() => feed.close(), () => feed.close());
+    ctx.wsCache.set(key, p);
+    p.catch(() => { if (ctx.wsCache.get(key) === p) ctx.wsCache.delete(key); });
+    if (force) {
+      for (const k of [...ctx.simCache.keys()]) if (String(k).startsWith(`${S.id}|`)) ctx.simCache.delete(k);
+      // later weeks continued from the run that was just replaced
+      for (let x = w; x <= S.lastWeek; x++) { ctx.weekCache.delete(`pw:${S.id}:${x}`); if (x > w) ctx.wsCache.delete(`${S.id}:${x}${variant ? `:${variant}` : ''}`); }
+    }
+  }
+  return ctx.wsCache.get(key);
+};
+// Season simulation: every remaining week's NFL games are simulated (in parallel), then whole
+// seasons ("worlds") are replayed from those games. variant picks the injury level of the weekly
+// simulations ('' normal, 'healthy', 'heavy'); mode is passed to simulate().
+ctx.sim = (S = ctx.S, { variant = '', mode = 'worlds' } = {}) => {
+  const key = `${S.id}|${variant}|${mode}`;
+  if (!ctx.simCache.has(key)) {
     const p = (async () => {
       const A = ctx.analytics(S);
-      const dists = {};
-      for (let w = S.completed + 1; w <= S.lastWeek; w++) dists[w] = await ctx.projectWeek(w, S);
+      const dists = {}, weeks = [];
+      for (let w = S.completed + 1; w <= S.lastWeek; w++) weeks.push(w);
+      await Promise.all(weeks.map(async (w) => {
+        const base = await ctx.projectWeek(w, S);
+        if (!variant) { dists[w] = base; return; }
+        const ws = await ctx.weekSim(w, { S, variant }), d = {};
+        for (const [rid, o] of Object.entries(base)) d[rid] = { ...o };
+        if (!ws.empty) for (const x of ws.teams) Object.assign((d[x.rid] ||= {}), { mean: x.mean, sd: x.sd, score: x.score, pMed: x.pMed, sim: true });
+        dists[w] = d;
+      }));
       await new Promise((r) => setTimeout(r, 0));
-      return simulate(S, A, dists, { trials: CONFIG.simTrials });
+      const out = simulate(S, A, dists, { trials: CONFIG.simTrials, mode });
+      return Object.assign(out, { dists, weeks, variant });
     })();
-    ctx.simCache.set(S.id, p);
-    p.catch(() => ctx.simCache.delete(S.id));
+    ctx.simCache.set(key, p);
+    p.catch(() => ctx.simCache.delete(key));
   }
-  return ctx.simCache.get(S.id);
+  return ctx.simCache.get(key);
+};
+// Replay the same worlds with some teams' weekly scores swapped out (lineup what-ifs).
+ctx.resim = async (S, over) => {
+  const base = await ctx.sim(S), dists = {};
+  for (const w of base.weeks) { dists[w] = { ...base.dists[w] }; for (const [rid, score] of Object.entries(over[w] || {})) dists[w][rid] = { ...dists[w][rid], score }; }
+  return simulate(S, ctx.analytics(S), dists, { trials: CONFIG.simTrials });
 };
 ctx.canSim = (S = ctx.S) => !S.complete && S.completed < S.lastWeek && S.completed > 0;
 ctx.team = (rid, S = ctx.S) => S.teamById.get(Number(rid));
@@ -46,7 +108,7 @@ ctx.ownerOf = (pid, S = ctx.S) => S.teams.find((t) => t.players.includes(pid));
 
 // ---- shell ----
 function renderNav(view) {
-  const active = view === 'team' ? 'teams' : view;
+  const active = SECTION[view] || view;
   $('#nav').innerHTML = NAV.map(([k, label]) => `<a href="#/${k}" class="${k === active ? 'active' : ''}" ${k === active ? 'aria-current="page"' : ''}>${label}</a>`).join('');
 }
 
@@ -67,22 +129,22 @@ function renderHeader() {
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
   const [view, ...rest] = h.split('/');
-  return { view: views[view] ? view : 'standings', params: rest.map(decodeURIComponent) };
+  return { view: views[view] ? view : HOME, params: rest.map(decodeURIComponent) };
 }
 
 let renderSeq = 0;
-async function render() {
+async function render(keep = false) {
   const seq = ++renderSeq;
   const { view, params } = parseRoute();
   renderNav(view);
   const el = $('#content');
-  el.innerHTML = '<div class="loading"><span class="spinner"></span>Loading…</div>';
+  if (keep !== true) el.innerHTML = '<div class="loading"><span class="spinner"></span>Loading…</div>';
   try {
     const out = await views[view](ctx, ...params);
     if (seq !== renderSeq) return;
     el.innerHTML = typeof out === 'string' ? out : out.html;
     if (out && out.mount) out.mount(el);
-    document.title = `${NAV.find((n) => n[0] === (view === 'team' ? 'teams' : view))?.[1] || ''} · ${ctx.S.name}`;
+    document.title = `${TITLES[view] || ''} · ${ctx.S.name}`;
   } catch (err) {
     console.error(err);
     if (seq === renderSeq) el.innerHTML = `<div class="card error"><h2>Something went wrong</h2><p>${esc(err.message)}</p><p class="muted">Sleeper's API may be busy. Try Refresh.</p></div>`;
@@ -138,7 +200,7 @@ async function boot() {
   $('#player-dialog').addEventListener('click', (e) => { if (e.target.matches('dialog') || e.target.closest('.dlg-close')) e.currentTarget.close(); });
   $('#season-select').addEventListener('change', async (e) => { await selectSeason(e.target.value); render(); });
   $('#refresh').addEventListener('click', async () => {
-    clearCache(); clearSeasonCache(); ctx.simCache.clear(); ctx.weekCache.clear();
+    clearCache(); clearSeasonCache(); ctx.simCache.clear(); ctx.weekCache.clear(); ctx.wsCache.clear();
     $('#refresh').classList.add('spinning');
     await selectSeason(ctx.seasonId);
     await render();
@@ -158,7 +220,15 @@ async function boot() {
     $('#content').innerHTML = `<div class="card error"><h2>Couldn't reach Sleeper</h2><p>${esc(err.message)}</p></div>`;
     return;
   }
-  window.addEventListener('hashchange', () => { const d = $('#player-dialog'); if (d.open) d.close(); render(); window.scrollTo({ top: 0 }); });
+  let lastKey = '';
+  const routeKey = () => { const { view, params } = parseRoute(); return view === 'model' ? `model/${params[0] || ''}` : `${view}/${params.join('/')}`; };
+  lastKey = routeKey();
+  window.addEventListener('hashchange', () => {
+    const d = $('#player-dialog'); if (d.open) d.close();
+    const k = routeKey(), same = k === lastKey; lastKey = k;
+    render(same);
+    if (!same) window.scrollTo({ top: 0 });
+  });
   render();
 }
 

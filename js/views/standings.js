@@ -1,4 +1,4 @@
-import { esc, fmt, fmt1, pct, signed, teamChip, sortableTable, normCdf } from '../util.js';
+import { esc, fmt, fmt1, pct, signed, teamChip, sortableTable, winProb } from '../util.js';
 import { probBar } from '../charts.js';
 import { weekGames } from '../analytics.js';
 
@@ -67,9 +67,9 @@ export default async function standings(ctx) {
       const games = weekGames(S, w);
       thisWeek = `<div class="card"><div class="card-head"><h2>Week ${w} matchups</h2><a href="#/matchups/${w}" class="link">Open matchups →</a></div><div class="mini-games">${games.map((g) => {
         const a = proj[g.a.roster_id], b = proj[g.b.roster_id];
-        const pa = a && b ? normCdf((a.mean - b.mean) / Math.sqrt(a.sd ** 2 + b.sd ** 2 || 1)) : 0.5;
+        const pa = winProb(a, b) ?? 0.5;
         return `<a class="mini-game" href="#/matchups/${w}">${[[g.a, a, pa], [g.b, b, 1 - pa]].map(([row, pr, p]) => `<div class="mg-row">${teamChip(ctx.team(row.roster_id), { link: false, size: 20 })}<span class="mg-pts">${fmt1(row.points || 0)}</span><span class="mg-proj muted">${fmt1(pr?.mean)}</span><span class="mg-p">${pct(p)}</span></div>`).join('')}</a>`;
-      }).join('')}</div><p class="foot muted">Score · projected final · win probability. ${S.medianGame ? 'Each team also plays the weekly league median.' : ''}</p></div>`;
+      }).join('')}</div><p class="foot muted">Score · projected final · win probability, from simulating this week's NFL games play by play. ${S.medianGame ? 'Each team also plays the weekly league median.' : ''}</p></div>`;
     } catch (e) { console.warn(e); }
   }
 

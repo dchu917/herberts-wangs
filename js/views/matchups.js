@@ -1,4 +1,4 @@
-import { esc, fmt1, fmt, pct, teamChip, playerCell, slotLabel, median, normCdf, optimalLineup } from '../util.js';
+import { esc, fmt1, fmt, pct, teamChip, playerCell, slotLabel, median, winProb, optimalLineup } from '../util.js';
 import { weekGames } from '../analytics.js';
 import { loadProjections, gameStatusByTeam } from '../data.js';
 
@@ -43,7 +43,7 @@ export default async function matchups(ctx, weekParam) {
     const ta = ctx.team(g.a.roster_id), tb = ctx.team(g.b.roster_id);
     const la = lineupFor(g.a, ta), lb = lineupFor(g.b, tb);
     const pa = tp[ta.rid], pb = tp[tb.rid];
-    const winP = pa && pb ? normCdf((pa.mean - pb.mean) / Math.sqrt(pa.sd ** 2 + pb.sd ** 2 || 1)) : null;
+    const winP = winProb(pa, pb);
     const sa = g.a.points || 0, sb = g.b.points || 0;
     const head = (t, row, s, pr, p, other) => `<div class="mu-team ${final && s > other ? 'won' : ''}">${teamChip(t, { size: 34, sub: `${t.wins}–${t.losses}` })}<div class="mu-score">${final || live ? fmt(s) : '—'}${pr && !final ? `<div class="mu-proj">proj ${fmt1(pr.mean)}</div>` : ''}${p != null ? `<div class="mu-wp">${pct(p)}</div>` : ''}${med != null ? `<div class="mu-med ${s > med ? 'pos-t' : 'neg-t'}">${s > med ? 'W' : 'L'} vs median</div>` : ''}</div></div>`;
     const n = Math.max(la.length, lb.length, S.starterSlots.length);
@@ -58,7 +58,7 @@ export default async function matchups(ctx, weekParam) {
     return `<article class="card mu">${g.label ? `<div class="mu-label">${esc(g.label)}</div>` : ''}<div class="mu-head">${head(ta, g.a, sa, pa, winP, sb)}<div class="mu-vs">vs</div>${head(tb, g.b, sb, pb, winP != null ? 1 - winP : null, sa)}</div>${wpBar}<div class="mu-lines">${lines}</div><details class="mu-bench"><summary>Bench</summary>${benchLines}</details></article>`;
   }).join('');
 
-  const legend = showProj ? '<p class="muted foot">Left number: points scored. Right number: RotoWire projection under league scoring. Win probability uses live scores plus remaining projections and each team\'s historical volatility.</p>' : '';
+  const legend = showProj ? '<p class="muted foot">Left number: points scored. Right number: RotoWire projection under league scoring. Projected totals and win probability come from simulating this week\'s NFL games play by play (see <a href="#/weeklysim/' + w + '">Weekly Simulation</a>): points already scored are locked in and the remaining games are played out thousands of times.</p>' : '';
   const medianNote = med != null && S.medianGame ? `<div class="card slim"><b>League median this week: ${fmt(med)}</b> <span class="muted">— teams above it earn an extra win.</span></div>` : '';
   const empty = !games.length ? `<div class="card"><p class="muted">${w >= S.pws ? 'Playoff matchups appear once the bracket is set.' : 'No matchups for this week.'}</p></div>` : '';
 

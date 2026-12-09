@@ -1,0 +1,88 @@
+/* Weekly simulation styles */
+.ws-progress { height: 3px; border-radius: 2px; background: transparent; overflow: hidden; margin-top: 2px; }
+.ws-progress.on { background: var(--surface-2); }
+.ws-progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width .15s linear; }
+.ws-progress:not(.on) span { opacity: 0; }
+#ws-run:disabled { opacity: .55; pointer-events: none; }
+.ws-note { max-width: 860px; margin: 0 0 18px; }
+.ws-h { margin: 26px 0 4px; padding-top: 22px; border-top: 1px solid var(--border); }
+.ws-h + .grid-2 { border-top: 0; }
+
+table.ws-matchups tbody + tbody tr:first-child td { border-top: 1px solid var(--border); }
+table.ws-matchups tbody tr:last-child td { border-bottom: 0; padding-bottom: 12px; }
+table.ws-matchups tbody tr:first-child td { padding-top: 12px; }
+table.ws-matchups tbody tr:not(.divider):first-child td, table.ws-matchups tbody tr.divider + tr td { border-bottom-color: transparent; }
+
+.ws-ask { margin-bottom: 8px; }
+.ws-ask select { max-width: 260px; }
+.filters.ws-ask input { min-width: 0; width: 84px; text-align: right; }
+.ws-answer p { margin: 6px 0; max-width: 860px; line-height: 1.6; }
+
+.ws-loghead { margin-top: 22px; }
+.ws-log { max-height: 420px; overflow-y: auto; font-size: 12.5px; line-height: 1.7; font-variant-numeric: tabular-nums; border-left: 2px solid var(--border); padding-left: 14px; color: var(--text-2); }
+.ws-log .sc { color: #4fe0c3; font-weight: 600; }
+.ws-log .to { color: #f07a7b; }
+.ws-log .kn { color: var(--text-3); font-style: italic; }
+.ws-log .hd { color: var(--text); font-weight: 700; margin: 6px 0; }
+td .btn.ws-pbp { height: 28px; padding: 0 12px; font-size: 12px; }
+
+/* ---- small-multiple charts (one per matchup, game or question) ---- */
+.ws-panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 28px 40px; margin: 6px 0 4px; }
+.ws-panel { min-width: 0; }
+.ws-panel.mine .ws-plabel { color: var(--accent); }
+.ws-plabel { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-bottom: 6px; }
+.ws-vs { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13.5px; font-weight: 600; min-height: 22px; }
+.ws-vs > span { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.ws-vs > span.r { justify-content: flex-end; text-align: right; }
+.ws-vs .team-chip, .ws-vs a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-sw { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.ws-split { display: flex; gap: 2px; height: 6px; margin: 9px 0 5px; }
+.ws-split span { border-radius: 3px; min-width: 3px; }
+.ws-nums { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ws-nums b { color: var(--text); font-size: 13px; }
+.ws-psub { margin-top: 2px; }
+svg.ws-dist { margin-top: 6px; }
+.ws-askcharts { margin-top: 16px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ws-panels + .foot { margin: 10px 0 18px; }
+
+/* ---- range bar in the players table ---- */
+.ws-rng { display: flex; align-items: center; gap: 8px; min-width: 230px; }
+.ws-rng .n { width: 30px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; flex: none; }
+.ws-rng .n:last-child { text-align: left; }
+.ws-rng .t { position: relative; flex: 1; height: 16px; }
+.ws-rng .b10 { position: absolute; top: 6px; height: 4px; border-radius: 2px; background: var(--s1); opacity: .38; }
+.ws-rng .b25 { position: absolute; top: 4px; height: 8px; border-radius: 3px; background: var(--s1); }
+.ws-rng .pj { position: absolute; top: 0; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px; background: var(--text-2); }
+.ws-rng .mn { position: absolute; top: 2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--text); border: 2px solid var(--bg); box-sizing: border-box; }
+.ws-rngkey { max-width: 900px; margin: 0 0 12px; line-height: 1.7; }
+.ws-rngkey .ws-rng { display: inline-flex; min-width: 0; width: 90px; vertical-align: middle; margin-right: 6px; }
+
+/* ---- two-value tracks in the calibration tables ---- */
+.ws-gcol { width: 38%; min-width: 170px; }
+th.ws-gcol { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--text-3); }
+.ws-db { position: relative; height: 16px; border-radius: 8px; background: linear-gradient(var(--surface-2), var(--surface-2)) center / 100% 2px no-repeat; }
+.ws-db .ln { position: absolute; top: 7px; height: 2px; background: var(--text-3); }
+.ws-db i, .ws-key i { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; box-sizing: border-box; }
+.ws-db .dot, .ws-key .dot { background: var(--s1); border: 2px solid var(--bg); width: 12px; height: 12px; top: 2px; margin-left: -6px; }
+.ws-db .ring, .ws-key .ring { background: var(--bg); border: 2px solid var(--text-2); }
+.ws-db .bf, .ws-key .bf, .card-head .bf { width: 2px; height: 12px; top: 2px; margin-left: -1px; border-radius: 1px; background: var(--s4); }
+.ws-db .z { width: 1px; height: 16px; top: 0; margin-left: 0; border-radius: 0; background: var(--border); }
+.ws-key i, .card-head .bf { position: static; display: inline-block; vertical-align: middle; margin: 0 5px 0 10px; }
+.ws-key i:first-child { margin-left: 0; }
+table.ws-cal td { vertical-align: middle; }
+svg.ws-dist .axis, .ws-askcharts svg.chart .axis { font-size: 15px; }
+
+/* ---- injuries, props and backtest ---- */
+.tag.ws-inj { background: color-mix(in srgb, var(--s2) 18%, transparent); color: var(--s2); font-size: 10.5px; padding: 1px 6px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+.ws-risk { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 3px 0; font-size: 13px; }
+table.ws-injt td { vertical-align: top; }
+.ws-propcharts { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+svg.ws-sc .axis, .ws-propcharts svg.chart .axis { font-size: 12px; }
+.ws-sub { font-size: 13px; font-weight: 600; margin: 18px 0 8px; color: var(--text-2); }
+.ws-db .ac, .ws-key .ac, .card-head .ac { width: 9px; height: 9px; top: 3.5px; margin-left: -4.5px; border-radius: 1px; transform: rotate(45deg); background: var(--text); border: 0; }
+.card-head .ac { position: static; display: inline-block; vertical-align: middle; margin: 0 6px 0 10px; }
+td .ok { color: var(--good, #4ce3b3); font-size: 12px; }
+td .bad { color: var(--text-3); font-size: 12px; }
+.ws-h .muted { font-weight: 400; font-size: 14px; }
+#ws-bt .tiles { margin-bottom: 8px; }
+#ws-bt .grid-2 > div { min-width: 0; }
