@@ -7,14 +7,19 @@
 // into the average that players with that line really went on to post. FIT[market] = [a, b] means
 // average = a + b x line, fitted on 9,469 closing lines and the real results that followed, weeks 1-13
 // of 2026 (tools/evals.mjs --dumpprops; ESPN keeps no prop lines for earlier seasons).
-//
-// Scored on the 2,416 real player-games of 2026, four seeds each (average miss, lower is better):
-// no prop lines 1.866, 80% toward them 1.856, 100% 1.863. By position at 80%: running backs 1.837
-// to 1.800 and tight ends 1.676 to 1.651 gain; receivers (1.874 to 1.881) and quarterbacks (2.100 to
-// 2.111) do not. The backtest uses closing lines, the sharpest there are; the live site uses
-// whatever is posted when it runs, and nothing at all early in the week before lines go up. Yardage averages sit above the line because a few big games
+// Yardage averages sit above the line because a few big games
 // pull the average up; attempts and completions sit about on it.
-export const PROP_W = 0.8;
+//
+// PROP_W was swept on the 2,416 real player-games of 2026 (players Sleeper projected for 5+ points,
+// history shares at 50%, six seeds for 60-90% and three for the rest). Average miss of the simulated
+// average against the real score, in fantasy points (Sleeper's own projection: 5.568):
+//   0%: 5.523   50%: 5.494   60%: 5.488   75%: 5.467   80%: 5.473   90%: 5.475   100%: 5.491
+// 75% was best on every seed, but 75-90% are within 0.008 of each other. By position the range score
+// (lower is better) goes from 1.838 to 1.805 for running backs and 1.676 to 1.659 for tight ends;
+// receivers (1.874 to 1.875) and quarterbacks (2.100 to 2.089) barely move. The backtest uses closing
+// lines, the sharpest there are; the live site uses whatever is posted when it runs, and nothing at
+// all early in the week before lines go up.
+export const PROP_W = 0.75;
 const FIT = {
   pass_yd: [13.7, 0.952], pass_att: [-2.46, 1.063], pass_cmp: [0.32, 0.970], pass_rush_yd: [22.9, 0.905],
   rush_yd: [2.12, 1.023], rush_att: [-0.77, 1.073], rec_yd: [5.20, 0.977], rec: [0.35, 0.900], rush_rec_yd: [3.13, 1.000],

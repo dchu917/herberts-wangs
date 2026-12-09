@@ -4,73 +4,73 @@
   "all": {
    "n": 4003,
    "sleeper": 4.361,
-   "sim": 4.304,
-   "simMed": 4.151,
+   "sim": 4.294,
+   "simMed": 4.136,
    "closer": 0.522,
    "biasSleeper": -0.1,
-   "biasSim": -0.014,
-   "se": 0.015
+   "biasSim": -0.027,
+   "se": 0.014
   },
   "starters": {
    "n": 2416,
    "sleeper": 5.568,
-   "sim": 5.48,
-   "simMed": 5.376,
-   "closer": 0.528,
+   "sim": 5.463,
+   "simMed": 5.357,
+   "closer": 0.536,
    "biasSleeper": -0.342,
-   "biasSim": -0.098,
-   "se": 0.023
+   "biasSim": -0.118,
+   "se": 0.022
   },
   "bench": {
    "n": 1587,
    "sleeper": 2.522,
-   "sim": 2.513,
-   "simMed": 2.286,
-   "closer": 0.512,
+   "sim": 2.514,
+   "simMed": 2.278,
+   "closer": 0.5,
    "biasSleeper": 0.268,
-   "biasSim": 0.114,
-   "se": 0.016
+   "biasSim": 0.113,
+   "se": 0.015
   },
   "pos": {
    "QB": {
     "n": 384,
     "sleeper": 6.121,
-    "sim": 6.099,
-    "simMed": 6.092,
-    "closer": 0.51,
+    "sim": 6.057,
+    "simMed": 6.033,
+    "closer": 0.505,
     "biasSleeper": -0.219,
-    "biasSim": -0.07,
-    "se": 0.061
+    "biasSim": -0.124,
+    "se": 0.058
    },
    "RB": {
     "n": 665,
     "sleeper": 5.435,
-    "sim": 5.307,
-    "simMed": 5.162,
-    "closer": 0.538,
+    "sim": 5.311,
+    "simMed": 5.177,
+    "closer": 0.547,
     "biasSleeper": -0.224,
-    "biasSim": -0.234,
-    "se": 0.04
+    "biasSim": -0.239,
+    "se": 0.038
    },
    "WR": {
     "n": 955,
     "sleeper": 5.623,
-    "sim": 5.576,
-    "simMed": 5.476,
-    "closer": 0.515,
+    "sim": 5.551,
+    "simMed": 5.448,
+    "closer": 0.523,
     "biasSleeper": -0.251,
-    "biasSim": -0.033,
-    "se": 0.035
+    "biasSim": -0.04,
+    "se": 0.034
    },
    "TE": {
     "n": 412,
     "sleeper": 5.142,
-    "sim": 4.959,
-    "simMed": 4.825,
-    "closer": 0.558,
+    "sim": 4.951,
+    "simMed": 4.803,
+    "closer": 0.58,
     "biasSleeper": -0.858,
-    "biasSim": -0.056,
-    "se": 0.058
+    "biasSim": -0.098,
+    "se": 0.057
    }
   },
   "weeks": [
@@ -78,151 +78,151 @@
     "w": 1,
     "n": 200,
     "sleeper": 6.033,
-    "sim": 5.793,
-    "simMed": 5.574,
-    "closer": 0.585,
+    "sim": 5.806,
+    "simMed": 5.571,
+    "closer": 0.575,
     "biasSleeper": -0.404,
-    "biasSim": -0.061,
-    "se": 0.07
+    "biasSim": 0.005,
+    "se": 0.071
    },
    {
     "w": 2,
     "n": 201,
     "sleeper": 5.59,
-    "sim": 5.481,
-    "simMed": 5.251,
-    "closer": 0.493,
+    "sim": 5.428,
+    "simMed": 5.225,
+    "closer": 0.557,
     "biasSleeper": -0.647,
-    "biasSim": -0.456,
-    "se": 0.078
+    "biasSim": -0.485,
+    "se": 0.073
    },
    {
     "w": 3,
     "n": 198,
     "sleeper": 5.494,
-    "sim": 5.495,
-    "simMed": 5.357,
-    "closer": 0.52,
+    "sim": 5.402,
+    "simMed": 5.265,
+    "closer": 0.566,
     "biasSleeper": 0.006,
-    "biasSim": 0.257,
+    "biasSim": 0.211,
     "se": 0.072
    },
    {
     "w": 4,
     "n": 194,
     "sleeper": 5.539,
-    "sim": 5.504,
-    "simMed": 5.538,
-    "closer": 0.505,
+    "sim": 5.457,
+    "simMed": 5.486,
+    "closer": 0.541,
     "biasSleeper": 0.143,
-    "biasSim": 0.23,
-    "se": 0.072
+    "biasSim": 0.271,
+    "se": 0.074
    },
    {
     "w": 5,
     "n": 190,
     "sleeper": 5.815,
-    "sim": 5.787,
-    "simMed": 5.754,
-    "closer": 0.521,
+    "sim": 5.861,
+    "simMed": 5.776,
+    "closer": 0.489,
     "biasSleeper": 0.159,
-    "biasSim": 0.322,
-    "se": 0.075
+    "biasSim": 0.262,
+    "se": 0.069
    },
    {
     "w": 6,
     "n": 170,
     "sleeper": 5.335,
-    "sim": 5.159,
-    "simMed": 4.96,
-    "closer": 0.541,
+    "sim": 5.136,
+    "simMed": 4.95,
+    "closer": 0.547,
     "biasSleeper": -0.677,
-    "biasSim": -0.52,
-    "se": 0.089
+    "biasSim": -0.605,
+    "se": 0.081
    },
    {
     "w": 7,
     "n": 175,
     "sleeper": 5.394,
-    "sim": 5.333,
-    "simMed": 5.315,
-    "closer": 0.491,
+    "sim": 5.322,
+    "simMed": 5.292,
+    "closer": 0.469,
     "biasSleeper": -0.129,
-    "biasSim": -0.022,
-    "se": 0.082
+    "biasSim": 0.048,
+    "se": 0.079
    },
    {
     "w": 8,
     "n": 172,
     "sleeper": 5.741,
-    "sim": 5.689,
-    "simMed": 5.72,
-    "closer": 0.506,
+    "sim": 5.736,
+    "simMed": 5.783,
+    "closer": 0.552,
     "biasSleeper": -0.309,
-    "biasSim": -0.014,
-    "se": 0.082
+    "biasSim": -0.051,
+    "se": 0.079
    },
    {
     "w": 9,
     "n": 181,
     "sleeper": 5.383,
-    "sim": 5.207,
-    "simMed": 5.021,
-    "closer": 0.552,
+    "sim": 5.268,
+    "simMed": 5.094,
+    "closer": 0.564,
     "biasSleeper": -1.156,
-    "biasSim": -0.828,
-    "se": 0.087
+    "biasSim": -0.806,
+    "se": 0.085
    },
    {
     "w": 10,
     "n": 188,
     "sleeper": 5.96,
-    "sim": 5.861,
-    "simMed": 5.78,
-    "closer": 0.564,
+    "sim": 5.862,
+    "simMed": 5.774,
+    "closer": 0.537,
     "biasSleeper": 0.057,
-    "biasSim": 0.282,
-    "se": 0.079
+    "biasSim": 0.226,
+    "se": 0.076
    },
    {
     "w": 11,
     "n": 165,
     "sleeper": 4.975,
-    "sim": 4.864,
-    "simMed": 4.782,
-    "closer": 0.545,
+    "sim": 4.849,
+    "simMed": 4.715,
+    "closer": 0.552,
     "biasSleeper": -0.75,
-    "biasSim": -0.403,
-    "se": 0.101
+    "biasSim": -0.472,
+    "se": 0.094
    },
    {
     "w": 12,
     "n": 203,
     "sleeper": 5.554,
-    "sim": 5.554,
-    "simMed": 5.542,
-    "closer": 0.488,
+    "sim": 5.459,
+    "simMed": 5.448,
+    "closer": 0.502,
     "biasSleeper": -0.208,
-    "biasSim": 0.121,
-    "se": 0.083
+    "biasSim": 0.038,
+    "se": 0.079
    },
    {
     "w": 13,
     "n": 179,
     "sleeper": 5.443,
-    "sim": 5.365,
-    "simMed": 5.165,
-    "closer": 0.559,
+    "sim": 5.308,
+    "simMed": 5.138,
+    "closer": 0.52,
     "biasSleeper": -0.67,
-    "biasSim": -0.319,
-    "se": 0.09
+    "biasSim": -0.315,
+    "se": 0.087
    }
   ]
  },
  "winners": {
   "n": 193,
-  "brier": 0.212,
-  "logLoss": 0.615,
+  "brier": 0.21,
+  "logLoss": 0.612,
   "coinFlip": 0.25,
   "homeRate": 0.526,
   "brierHomeRate": 0.248,
@@ -231,69 +231,69 @@
   "wHistAlone": 0.4,
   "nHist": 193,
   "brierHist": 0.217,
-  "scoreMae": 7.366,
+  "scoreMae": 7.392,
   "scoreMaeLine": 7.298,
   "scoreMaeHist": 7.612,
   "nLine": 193,
-  "brierSimLined": 0.212,
+  "brierSimLined": 0.21,
   "brierLine": 0.21,
   "logLossLine": 0.613,
-  "pickedWinner": 0.691,
+  "pickedWinner": 0.677,
   "reliability": [
    {
     "lo": 0,
     "hi": 0.3,
-    "n": 10,
-    "sim": 0.265,
-    "actual": 0.1
+    "n": 11,
+    "sim": 0.26,
+    "actual": 0.182
    },
    {
     "lo": 0.3,
     "hi": 0.4,
-    "n": 33,
-    "sim": 0.35,
-    "actual": 0.364
+    "n": 32,
+    "sim": 0.36,
+    "actual": 0.313
    },
    {
     "lo": 0.4,
     "hi": 0.5,
-    "n": 39,
-    "sim": 0.444,
-    "actual": 0.308
+    "n": 36,
+    "sim": 0.447,
+    "actual": 0.361
    },
    {
     "lo": 0.5,
     "hi": 0.6,
-    "n": 42,
-    "sim": 0.565,
-    "actual": 0.595
+    "n": 40,
+    "sim": 0.561,
+    "actual": 0.563
    },
    {
     "lo": 0.6,
     "hi": 0.7,
-    "n": 35,
-    "sim": 0.653,
-    "actual": 0.729
+    "n": 43,
+    "sim": 0.645,
+    "actual": 0.628
    },
    {
     "lo": 0.7,
     "hi": 1,
-    "n": 34,
+    "n": 31,
     "sim": 0.765,
-    "actual": 0.765
+    "actual": 0.871
    }
   ],
-  "scoreIn80": 0.863,
-  "scoreBelow10": 0.067,
+  "scoreIn80": 0.868,
+  "scoreBelow10": 0.062,
   "scoreAbove90": 0.07
  },
  "spread": {
-  "zScore": 0.933,
-  "zMargin": 0.842,
-  "zTotal": 1.014,
-  "sdScoreSim": 9.711,
-  "sdMarginSim": 14.085,
-  "teamPtsSdSim": 2.719,
+  "zScore": 0.93,
+  "zMargin": 0.846,
+  "zTotal": 0.996,
+  "sdScoreSim": 9.742,
+  "sdMarginSim": 14.082,
+  "teamPtsSdSim": 2.693,
   "teamPtsSdReal": 3.81,
   "goShareSdSim": 0.027,
   "goShareSdReal": 0.045
@@ -301,11 +301,11 @@
  "perTeamGame": {
   "GO": 1.377,
   "PUNT": 4.194,
-  "FGA": 1.878,
-  "KNEEL": 0.934,
-  "SPIKE": 0.102,
-  "TMO": 1.826,
-  "PLAYS": 66.11
+  "FGA": 1.882,
+  "KNEEL": 0.936,
+  "SPIKE": 0.103,
+  "TMO": 1.82,
+  "PLAYS": 66.155
  },
  "perTeamGameReal": {
   "GO": 1.412,
@@ -314,7 +314,7 @@
  },
  "tend": "prev",
  "equity": 0.5,
- "propW": 0.8,
+ "propW": 0.75,
  "wHist": 0.15,
  "wLine": 0.75,
  "season": "2026",
@@ -322,29 +322,29 @@
  "to": 13,
  "trials": 1000,
  "k": 1.05,
- "at": "2026-12-09T08:17:28.095Z",
+ "at": "2026-12-09T08:31:34.359Z",
  "players": {
   "site": {
    "all": {
     "n": 2416,
-    "in80": 0.805,
-    "in50": 0.511,
-    "below10": 0.105,
-    "above90": 0.093,
-    "pinball": 1.857,
-    "bias": -0.098,
-    "z": 0.951
+    "in80": 0.804,
+    "in50": 0.518,
+    "below10": 0.107,
+    "above90": 0.092,
+    "pinball": 1.851,
+    "bias": -0.118,
+    "z": 0.943
    },
    "pos": {
     "QB": {
      "n": 384,
-     "in80": 0.82,
-     "in50": 0.503,
+     "in80": 0.823,
+     "in50": 0.508,
      "below10": 0.099,
-     "above90": 0.091,
-     "pinball": 2.114,
-     "bias": -0.07,
-     "z": 0.994
+     "above90": 0.081,
+     "pinball": 2.094,
+     "bias": -0.124,
+     "z": 0.983
     },
     "RB": {
      "n": 665,
@@ -352,191 +352,61 @@
      "in50": 0.538,
      "below10": 0.087,
      "above90": 0.089,
-     "pinball": 1.797,
-     "bias": -0.234,
+     "pinball": 1.802,
+     "bias": -0.239,
      "z": 0.92
     },
     "WR": {
      "n": 955,
      "in80": 0.796,
-     "in50": 0.504,
-     "below10": 0.112,
+     "in50": 0.513,
+     "below10": 0.114,
      "above90": 0.092,
-     "pinball": 1.883,
-     "bias": -0.033,
-     "z": 0.947
-    },
-    "TE": {
-     "n": 412,
-     "in80": 0.777,
-     "in50": 0.493,
-     "below10": 0.124,
-     "above90": 0.102,
-     "pinball": 1.654,
-     "bias": -0.056,
-     "z": 0.967
-    }
-   },
-   "proj": {
-    "5-10": {
-     "n": 1089,
-     "in80": 0.789,
-     "in50": 0.511,
-     "below10": 0.126,
-     "above90": 0.087,
-     "pinball": 1.461,
-     "bias": -0.199,
-     "z": 0.922
-    },
-    "10-15": {
-     "n": 727,
-     "in80": 0.818,
-     "in50": 0.499,
-     "below10": 0.088,
-     "above90": 0.098,
-     "pinball": 2.019,
-     "bias": -0.237,
-     "z": 0.973
-    },
-    "15+": {
-     "n": 600,
-     "in80": 0.818,
-     "in50": 0.527,
-     "below10": 0.088,
-     "above90": 0.097,
-     "pinball": 2.381,
-     "bias": 0.252,
-     "z": 0.974
-    }
-   },
-   "swing": {
-    "steadier": {
-     "n": 813,
-     "in80": 0.815,
-     "in50": 0.515,
-     "below10": 0.097,
-     "above90": 0.089,
-     "pinball": 1.887,
-     "bias": -0.155,
-     "z": 0.947
-    },
-    "middle": {
-     "n": 793,
-     "in80": 0.788,
-     "in50": 0.502,
-     "below10": 0.119,
-     "above90": 0.097,
-     "pinball": 1.797,
-     "bias": -0.126,
-     "z": 0.964
-    },
-    "swingier": {
-     "n": 810,
-     "in80": 0.811,
-     "in50": 0.516,
-     "below10": 0.1,
-     "above90": 0.093,
-     "pinball": 1.886,
-     "bias": -0.015,
-     "z": 0.941
-    }
-   },
-   "pitHist": [
-    0.104,
-    0.084,
-    0.108,
-    0.106,
-    0.101,
-    0.093,
-    0.106,
-    0.101,
-    0.105,
-    0.093
-   ]
-  },
-  "plain": {
-   "all": {
-    "n": 2416,
-    "in80": 0.795,
-    "in50": 0.496,
-    "below10": 0.111,
-    "above90": 0.097,
-    "pinball": 1.857,
-    "bias": -0.132,
-    "z": 0.997
-   },
-   "pos": {
-    "QB": {
-     "n": 384,
-     "in80": 0.792,
-     "in50": 0.484,
-     "below10": 0.109,
-     "above90": 0.107,
-     "pinball": 2.099,
-     "bias": -0.128,
-     "z": 1.046
-    },
-    "RB": {
-     "n": 665,
-     "in80": 0.82,
-     "in50": 0.528,
-     "below10": 0.095,
-     "above90": 0.087,
-     "pinball": 1.795,
-     "bias": -0.251,
-     "z": 0.967
-    },
-    "WR": {
-     "n": 955,
-     "in80": 0.791,
-     "in50": 0.494,
-     "below10": 0.116,
-     "above90": 0.097,
-     "pinball": 1.884,
-     "bias": -0.085,
-     "z": 0.985
+     "pinball": 1.874,
+     "bias": -0.04,
+     "z": 0.935
     },
     "TE": {
      "n": 412,
      "in80": 0.769,
-     "in50": 0.461,
-     "below10": 0.126,
-     "above90": 0.104,
-     "pinball": 1.668,
-     "bias": -0.053,
-     "z": 1.023
+     "in50": 0.505,
+     "below10": 0.129,
+     "above90": 0.107,
+     "pinball": 1.652,
+     "bias": -0.098,
+     "z": 0.961
     }
    },
    "proj": {
     "5-10": {
      "n": 1089,
-     "in80": 0.781,
-     "in50": 0.495,
-     "below10": 0.128,
-     "above90": 0.092,
-     "pinball": 1.465,
-     "bias": -0.229,
-     "z": 0.977
+     "in80": 0.788,
+     "in50": 0.523,
+     "below10": 0.123,
+     "above90": 0.09,
+     "pinball": 1.461,
+     "bias": -0.219,
+     "z": 0.915
     },
     "10-15": {
      "n": 727,
-     "in80": 0.805,
-     "in50": 0.49,
-     "below10": 0.098,
-     "above90": 0.102,
-     "pinball": 2.016,
+     "in80": 0.816,
+     "in50": 0.501,
+     "below10": 0.095,
+     "above90": 0.095,
+     "pinball": 2.009,
      "bias": -0.25,
-     "z": 1.01
+     "z": 0.966
     },
     "15+": {
      "n": 600,
-     "in80": 0.808,
-     "in50": 0.507,
-     "below10": 0.097,
-     "above90": 0.102,
-     "pinball": 2.376,
-     "bias": 0.186,
-     "z": 1.015
+     "in80": 0.82,
+     "in50": 0.528,
+     "below10": 0.092,
+     "above90": 0.092,
+     "pinball": 2.37,
+     "bias": 0.226,
+     "z": 0.965
     }
    },
    "swing": {
@@ -544,43 +414,173 @@
      "n": 813,
      "in80": 0.815,
      "in50": 0.52,
-     "below10": 0.1,
-     "above90": 0.09,
-     "pinball": 1.884,
-     "bias": -0.169,
+     "below10": 0.097,
+     "above90": 0.089,
+     "pinball": 1.882,
+     "bias": -0.17,
+     "z": 0.945
+    },
+    "middle": {
+     "n": 793,
+     "in80": 0.787,
+     "in50": 0.508,
+     "below10": 0.12,
+     "above90": 0.101,
+     "pinball": 1.79,
+     "bias": -0.129,
+     "z": 0.949
+    },
+    "swingier": {
+     "n": 810,
+     "in80": 0.81,
+     "in50": 0.525,
+     "below10": 0.104,
+     "above90": 0.086,
+     "pinball": 1.882,
+     "bias": -0.055,
+     "z": 0.936
+    }
+   },
+   "pitHist": [
+    0.106,
+    0.083,
+    0.107,
+    0.108,
+    0.101,
+    0.094,
+    0.106,
+    0.102,
+    0.103,
+    0.092
+   ]
+  },
+  "plain": {
+   "all": {
+    "n": 2416,
+    "in80": 0.794,
+    "in50": 0.498,
+    "below10": 0.111,
+    "above90": 0.097,
+    "pinball": 1.856,
+    "bias": -0.149,
+    "z": 0.993
+   },
+   "pos": {
+    "QB": {
+     "n": 384,
+     "in80": 0.794,
+     "in50": 0.49,
+     "below10": 0.104,
+     "above90": 0.102,
+     "pinball": 2.111,
+     "bias": -0.153,
+     "z": 1.049
+    },
+    "RB": {
+     "n": 665,
+     "in80": 0.815,
+     "in50": 0.517,
+     "below10": 0.095,
+     "above90": 0.092,
+     "pinball": 1.801,
+     "bias": -0.248,
+     "z": 0.962
+    },
+    "WR": {
+     "n": 955,
+     "in80": 0.792,
+     "in50": 0.501,
+     "below10": 0.116,
+     "above90": 0.093,
+     "pinball": 1.877,
+     "bias": -0.098,
+     "z": 0.984
+    },
+    "TE": {
+     "n": 412,
+     "in80": 0.765,
+     "in50": 0.468,
+     "below10": 0.129,
+     "above90": 0.109,
+     "pinball": 1.656,
+     "bias": -0.106,
+     "z": 1.012
+    }
+   },
+   "proj": {
+    "5-10": {
+     "n": 1089,
+     "in80": 0.778,
+     "in50": 0.496,
+     "below10": 0.129,
+     "above90": 0.093,
+     "pinball": 1.46,
+     "bias": -0.241,
+     "z": 0.971
+    },
+    "10-15": {
+     "n": 727,
+     "in80": 0.806,
+     "in50": 0.491,
+     "below10": 0.099,
+     "above90": 0.098,
+     "pinball": 2.018,
+     "bias": -0.282,
+     "z": 1.009
+    },
+    "15+": {
+     "n": 600,
+     "in80": 0.808,
+     "in50": 0.51,
+     "below10": 0.09,
+     "above90": 0.103,
+     "pinball": 2.376,
+     "bias": 0.177,
+     "z": 1.014
+    }
+   },
+   "swing": {
+    "steadier": {
+     "n": 813,
+     "in80": 0.814,
+     "in50": 0.522,
+     "below10": 0.096,
+     "above90": 0.091,
+     "pinball": 1.885,
+     "bias": -0.221,
      "z": 0.957
     },
     "middle": {
      "n": 793,
-     "in80": 0.77,
-     "in50": 0.484,
-     "below10": 0.126,
-     "above90": 0.105,
-     "pinball": 1.804,
-     "bias": -0.157,
-     "z": 1.003
+     "in80": 0.779,
+     "in50": 0.482,
+     "below10": 0.125,
+     "above90": 0.097,
+     "pinball": 1.798,
+     "bias": -0.184,
+     "z": 1.002
     },
     "swingier": {
      "n": 810,
-     "in80": 0.799,
-     "in50": 0.484,
-     "below10": 0.107,
-     "above90": 0.098,
-     "pinball": 1.882,
-     "bias": -0.07,
-     "z": 1.029
+     "in80": 0.788,
+     "in50": 0.49,
+     "below10": 0.111,
+     "above90": 0.102,
+     "pinball": 1.883,
+     "bias": -0.044,
+     "z": 1.02
     }
    },
    "pitHist": [
-    0.109,
+    0.11,
+    0.096,
+    0.108,
+    0.112,
     0.094,
-    0.109,
-    0.109,
-    0.095,
-    0.089,
-    0.103,
-    0.089,
-    0.106,
+    0.085,
+    0.099,
+    0.098,
+    0.102,
     0.097
    ]
   }
@@ -592,104 +592,104 @@
     "label": "Passing yards",
     "n": 371,
     "line": 224.395,
-    "med": 223.334,
-    "bias": -1.061,
-    "mae": 7.503,
-    "pOver": 0.495,
-    "near": 0.93,
+    "med": 223.582,
+    "bias": -0.813,
+    "mae": 7.743,
+    "pOver": 0.497,
+    "near": 0.933,
     "played": 371,
     "wentOver": 0.536,
-    "in80": 0.803,
-    "in50": 0.485
+    "in80": 0.801,
+    "in50": 0.491
    },
    {
     "market": "pass_cmp",
     "label": "Completions",
     "n": 371,
     "line": 20.395,
-    "med": 19.833,
-    "bias": -0.562,
-    "mae": 1.058,
-    "pOver": 0.456,
-    "near": 0.69,
+    "med": 19.873,
+    "bias": -0.522,
+    "mae": 1.044,
+    "pOver": 0.46,
+    "near": 0.701,
     "played": 371,
     "wentOver": 0.485,
-    "in80": 0.795,
-    "in50": 0.531
+    "in80": 0.787,
+    "in50": 0.539
    },
    {
     "market": "pass_td",
     "label": "Passing TDs",
     "n": 371,
     "line": 1.406,
-    "med": 1.31,
-    "bias": -0.096,
-    "mae": 0.503,
-    "pOver": 0.469,
-    "near": 0.528,
+    "med": 1.302,
+    "bias": -0.104,
+    "mae": 0.5,
+    "pOver": 0.47,
+    "near": 0.555,
     "played": 371,
     "wentOver": 0.461,
-    "in80": 0.938,
-    "in50": 0.733
+    "in80": 0.943,
+    "in50": 0.728
    },
    {
     "market": "rush_att",
     "label": "Carries",
     "n": 702,
     "line": 10.87,
-    "med": 10.322,
-    "bias": -0.548,
-    "mae": 0.729,
-    "pOver": 0.448,
-    "near": 0.822,
+    "med": 10.349,
+    "bias": -0.521,
+    "mae": 0.711,
+    "pOver": 0.45,
+    "near": 0.833,
     "played": 702,
     "wentOver": 0.446,
-    "in80": 0.897,
-    "in50": 0.655
+    "in80": 0.893,
+    "in50": 0.654
    },
    {
     "market": "rush_yd",
     "label": "Rushing yards",
     "n": 1136,
     "line": 31.715,
-    "med": 29.677,
-    "bias": -2.038,
-    "mae": 2.634,
-    "pOver": 0.46,
-    "near": 0.896,
+    "med": 29.774,
+    "bias": -1.941,
+    "mae": 2.655,
+    "pOver": 0.462,
+    "near": 0.893,
     "played": 1136,
     "wentOver": 0.451,
-    "in80": 0.861,
-    "in50": 0.567
+    "in80": 0.856,
+    "in50": 0.554
    },
    {
     "market": "rec_yd",
     "label": "Receiving yards",
     "n": 2432,
     "line": 28.468,
-    "med": 26.661,
-    "bias": -1.807,
-    "mae": 2.777,
-    "pOver": 0.472,
-    "near": 0.942,
+    "med": 26.702,
+    "bias": -1.766,
+    "mae": 2.79,
+    "pOver": 0.473,
+    "near": 0.931,
     "played": 2431,
     "wentOver": 0.477,
-    "in80": 0.85,
-    "in50": 0.537
+    "in80": 0.852,
+    "in50": 0.54
    },
    {
     "market": "rec",
     "label": "Receptions",
     "n": 2412,
     "line": 2.829,
-    "med": 2.542,
-    "bias": -0.286,
-    "mae": 0.507,
-    "pOver": 0.464,
-    "near": 0.886,
+    "med": 2.562,
+    "bias": -0.267,
+    "mae": 0.509,
+    "pOver": 0.466,
+    "near": 0.879,
     "played": 2411,
     "wentOver": 0.462,
-    "in80": 0.903,
+    "in80": 0.9,
     "in50": 0.654
    },
    {
@@ -697,129 +697,129 @@
     "label": "Interceptions",
     "n": 371,
     "line": 0.503,
-    "med": 0.38,
-    "bias": -0.123,
+    "med": 0.383,
+    "bias": -0.12,
     "mae": 0.5,
-    "pOver": 0.457,
-    "near": 0.523,
+    "pOver": 0.456,
+    "near": 0.496,
     "played": 371,
     "wentOver": 0.523,
     "in80": 0.946,
-    "in50": 0.852
+    "in50": 0.86
    },
    {
     "market": "pass_att",
     "label": "Pass attempts",
     "n": 371,
     "line": 31.799,
-    "med": 31.113,
-    "bias": -0.686,
-    "mae": 0.802,
-    "pOver": 0.461,
-    "near": 0.973,
+    "med": 31.164,
+    "bias": -0.635,
+    "mae": 0.786,
+    "pOver": 0.463,
+    "near": 0.957,
     "played": 371,
     "wentOver": 0.477,
-    "in80": 0.792,
-    "in50": 0.507
+    "in80": 0.798,
+    "in50": 0.509
    },
    {
     "market": "pass_rush_yd",
     "label": "Pass + rush yards",
     "n": 356,
     "line": 242.809,
-    "med": 240.427,
-    "bias": -2.382,
-    "mae": 7.781,
-    "pOver": 0.487,
-    "near": 0.913,
+    "med": 240.899,
+    "bias": -1.91,
+    "mae": 7.837,
+    "pOver": 0.491,
+    "near": 0.919,
     "played": 356,
     "wentOver": 0.5,
-    "in80": 0.792,
-    "in50": 0.489
+    "in80": 0.795,
+    "in50": 0.492
    },
    {
     "market": "rush_rec_yd",
     "label": "Rush + receiving yards",
     "n": 581,
     "line": 66.808,
-    "med": 64.418,
-    "bias": -2.39,
-    "mae": 3.507,
+    "med": 64.408,
+    "bias": -2.4,
+    "mae": 3.476,
     "pOver": 0.475,
     "near": 0.971,
     "played": 581,
     "wentOver": 0.468,
-    "in80": 0.833,
-    "in50": 0.547
+    "in80": 0.831,
+    "in50": 0.546
    }
   ],
   "n": 8732,
-  "pOver": 0.467,
-  "near": 0.902,
+  "pOver": 0.469,
+  "near": 0.897,
   "played": 8730,
-  "brier": 0.248,
-  "leans": 1578,
-  "leanRight": 0.587,
+  "brier": 0.247,
+  "leans": 1650,
+  "leanRight": 0.594,
   "reliability": [
    {
     "lo": 0,
     "hi": 0.3,
-    "n": 44,
-    "sim": 0.25,
-    "actual": 0.25
+    "n": 48,
+    "sim": 0.255,
+    "actual": 0.333
    },
    {
     "lo": 0.3,
     "hi": 0.4,
-    "n": 719,
-    "sim": 0.372,
-    "actual": 0.413
+    "n": 744,
+    "sim": 0.373,
+    "actual": 0.39
    },
    {
     "lo": 0.4,
     "hi": 0.5,
-    "n": 5755,
+    "n": 5582,
     "sim": 0.456,
-    "actual": 0.459
+    "actual": 0.458
    },
    {
     "lo": 0.5,
     "hi": 0.6,
-    "n": 2118,
-    "sim": 0.527,
-    "actual": 0.517
+    "n": 2249,
+    "sim": 0.528,
+    "actual": 0.524
    },
    {
     "lo": 0.6,
     "hi": 0.7,
-    "n": 93,
-    "sim": 0.627,
-    "actual": 0.613
+    "n": 104,
+    "sim": 0.625,
+    "actual": 0.587
    },
    {
     "lo": 0.7,
     "hi": 1,
-    "n": 1,
-    "sim": 0.749,
-    "actual": 0
+    "n": 3,
+    "sim": 0.712,
+    "actual": 0.333
    }
   ],
   "lineOverRate": 0.47
  },
  "games": {
   "n": 193,
-  "simTotal": 44.951,
+  "simTotal": 44.974,
   "lineTotal": 44.951,
   "actTotal": 46.041,
-  "maeSimLine": 0.866,
-  "maeSimActual": 10.676,
+  "maeSimLine": 0.881,
+  "maeSimActual": 10.646,
   "maeLineActual": 10.495,
-  "spreadSimLine": 0.904,
-  "spreadSimActual": 9.411,
+  "spreadSimLine": 0.929,
+  "spreadSimActual": 9.428,
   "spreadLineActual": 9.303,
-  "favSim": 0.688,
+  "favSim": 0.672,
   "favLine": 0.682,
-  "corrTotal": 0.971
+  "corrTotal": 0.973
  },
  "availability": {
   "n": 2417,
