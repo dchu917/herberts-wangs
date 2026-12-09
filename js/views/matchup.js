@@ -3,6 +3,7 @@
 // score in every simulated version of the week's NFL games.
 import { esc, fmt1, pct, teamChip, posBadge, signed } from '../util.js';
 import { openField } from './field.js';
+import { buildWeekPlay, weekPlayHtml, mountWeekPlay } from './weekplay.js';
 
 const quant = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1))))];
 function corr(a, b) {
@@ -60,10 +61,12 @@ export async function openMatchup(ctx, { w, a, b }) {
   for (const [X, k] of [[A, 'a'], [B, 'b']]) for (const s of X.starters) { const gi = gameOf(res.W.players[s.ix]); if (gi >= 0) { const o = shared.get(gi) || { a: 0, b: 0 }; o[k]++; shared.set(gi, o); } }
   const both = [...shared].filter(([, o]) => o.a && o.b).sort((x, y) => (y[1].a + y[1].b) - (x[1].a + x[1].b));
   const tile = (X, p, cls) => `<div class="tile"><div class="tile-k"><i class="fld-sw ${cls}"></i>${esc(X.t.name)}</div><div class="tile-v">${pct(p, p > 0.995 || p < 0.005 ? 1 : 0)}</div><div class="tile-s">average ${fmt1(X.mean)} · 10th–90th percentile ${fmt1(X.p10)}–${fmt1(X.p90)}${X.actual != null ? ` · actual <b>${fmt1(X.actual)}</b>` : ''}</div></div>`;
+  let play = null; try { play = buildWeekPlay(ctx, res, A, B, w); } catch (e) { console.error(e); }
   body.innerHTML = `<div class="fld-top"><h2>${teamChip(ta, { size: 26 })} <span class="muted">vs</span> ${teamChip(tb, { size: 26 })}</h2><span class="muted small">Week ${w}${w >= S.pws ? ' · playoffs' : ''} · ${N.toLocaleString()} simulations${res.backtest ? ' from what was known before kickoff' : ''}</span></div>
     <div class="mu-split" title="${esc(ta.name)} wins ${pct(pA, 1)}"><span class="a" style="flex:${Math.max(0.02, pA)}"></span><span class="h" style="flex:${Math.max(0.02, 1 - pA)}"></span></div>
     <div class="tiles">${tile(A, pA, 'a')}${tile(B, 1 - pA, 'h')}
       <div class="tile"><div class="tile-k">Margin</div><div class="tile-v">${esc(pA >= 0.5 ? ta.name : tb.name)} by ${fmt1(Math.abs(A.mean - B.mean))}</div><div class="tile-s">middle 80% of simulations: ${signed(quant(ms, 0.1), 1)} to ${signed(quant(ms, 0.9), 1)} for ${esc(ta.name)}</div></div></div>
+    ${play ? weekPlayHtml(play) : ''}
     <div class="grid-2">${lineup(A)}${lineup(B)}</div>
     <div class="grid-2">
       <div><h3>Who decides it</h3><div class="table-wrap"><table class="data"><thead><tr><th>Starter</th><th>For</th><th class="num" title="How closely his score moves with his team's winning margin: 0 = not at all, 1 = completely">Link to the result</th></tr></thead><tbody>
@@ -72,5 +75,6 @@ export async function openMatchup(ctx, { w, a, b }) {
       <div><h3>NFL games both sides share</h3>${both.length ? `<div class="mu-shared">${both.map(([gi, o]) => `<button class="btn mu-game" data-gi="${gi}">${esc(res.W.games[gi].away)} at ${esc(res.W.games[gi].home)} <span class="muted small">${o.a} v ${o.b} starters</span></button>`).join('')}</div>
         <p class="muted small">Starters from both teams play in these games, so the two fantasy scores rise and fall together there. Click a game to watch one simulation of it.</p>` : '<p class="muted small">No NFL game has starters from both teams.</p>'}</div>
     </div>`;
+  if (play) mountWeekPlay(body, ctx, res, play);
   body.querySelectorAll('.mu-game').forEach((el) => el.addEventListener('click', () => openField(ctx, res, Number(el.dataset.gi))));
 }

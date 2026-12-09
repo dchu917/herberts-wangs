@@ -145,3 +145,18 @@ tbody[data-matchup]:hover td, .m-game[data-matchup]:hover, .br-match[data-matchu
 .mu-split { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; margin: 2px 0 12px; } .mu-split .a { background: var(--s1); } .mu-split .h { background: var(--s2); }
 .mu-lineup td, .mu-lineup th { padding-top: 5px; padding-bottom: 5px; } .mu-lineup .player { padding: 0; }
 .btn.mu-game { padding: 2px 9px; font-size: 12px; height: auto; } .mu-shared { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+
+/* ---------- a matchup played through the week's slates ---------- */
+.mu-week { margin: 4px 0 22px; }
+.mu-wk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; } .mu-wk-head h3 { margin: 0; }
+.mu-wk-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; } .mu-wk-status { color: var(--text-2); font-size: 13.5px; margin-left: 6px; } .mu-wk-status b { color: var(--text); }
+.mu-week .seg button.active { background: var(--surface-2); color: var(--text); border-color: var(--text-2); }
+.mu-chart-wrap { position: relative; } .mu-chart { width: 100%; height: auto; display: block; }
+.mu-grid { stroke: var(--border); stroke-width: 1; } .mu-now { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 3 4; opacity: .6; }
+.mu-ax { fill: var(--text-2); font-size: 10.5px; } .mu-ax.on { fill: var(--text); font-weight: 700; }
+.mu-lab { fill: var(--text-2); font-size: 12px; } .mu-lab .b { fill: var(--text); font-weight: 700; }
+.mu-hit { cursor: pointer; }
+.mu-tip { position: absolute; pointer-events: none; z-index: 2; width: 240px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.5; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
+.mu-slates td { vertical-align: top; } .mu-slates tbody tr { cursor: pointer; } .mu-slates tr.future td { opacity: .45; } .mu-slates tr.now td { background: var(--surface-2); }
+.mu-pl { display: inline-block; margin-right: 12px; white-space: nowrap; font-size: 13px; }
+.mu-slates th:first-child, .mu-slates td:first-child { min-width: 200px; } .mu-slates td:first-child .small { line-height: 1.45; }

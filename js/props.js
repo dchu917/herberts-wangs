@@ -22,7 +22,7 @@ export async function loadEvents(season, w, fetchJson) {
     const ab = (t) => ESPN_ABBR[t?.team?.abbreviation] || t?.team?.abbreviation;
     const h = side('home'), a = side('away');
     return {
-      id: ev.id, home: ab(h), away: ab(a), homeId: h?.team?.id, awayId: a?.team?.id, state: c?.status?.type?.state || null,
+      id: ev.id, kick: ev.date || null, home: ab(h), away: ab(a), homeId: h?.team?.id, awayId: a?.team?.id, state: c?.status?.type?.state || null,
       total: o?.overUnder > 0 ? o.overUnder : null, spread: Number.isFinite(o?.spread) ? o.spread : null, src: o ? `${o.provider?.name || 'Sportsbook'} via ESPN` : null,
       homeScore: h?.score != null ? Number(h.score) : null, awayScore: a?.score != null ? Number(a.score) : null,
     };

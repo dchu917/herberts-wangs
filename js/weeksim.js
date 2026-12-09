@@ -70,7 +70,7 @@ async function loadForecasts(games) {
 // Game lines, player prop lines and dated injury tags from ESPN's public feeds
 // (js/props.js). The lines never tune the simulation: they are what it is
 // checked against. The saved Model snapshot fills in game lines ESPN lacks.
-const MARKET_V = 2, EMPTY_MARKET = { events: [], athletes: [], props: [], lines: {} };
+const MARKET_V = 3, EMPTY_MARKET = { events: [], athletes: [], props: [], lines: {} };
 const marketMem = new Map();
 let snapshotPromise = null;
 export function loadMarket(season, w, final = false) {
@@ -375,13 +375,13 @@ function assemble(ctx, S, w, raw, { outside = new Map(), projBy, lockedTeams, ba
   const bestLineup = (t, roster) => optimalLineup(S.slots, roster.filter((pid) => !reserveOf(t).includes(pid)).map((pid) => ({ id: pid, pos: ctx.players[pid]?.pos, fpos: ctx.players[pid]?.fpos, value: projBy.get(pid)?.pts || 0 }))).lineup.map((x) => x.id);
   // Score one lineup in every trial. Used for each team's real lineup and for the Model tab's lineup what-ifs.
   const evalLineup = (t, row, roster, lineup) => {
-    let fixed = 0, sleeper = 0, lockedN = 0; const sim = [];
+    let fixed = 0, sleeper = 0, lockedN = 0; const sim = [], locked = [];
     lineup.forEach((pid, si) => {
       if (!pid || pid === '0') return;
       const pj = projBy.get(pid);
       sleeper += pj?.pts || 0;
       const lock = !backtest && pj && lockedTeams.get(pj.team);
-      if (lock) { fixed += (row?.players_points?.[pid] ?? 0) + (lock === 'in_game' ? 0.5 * pj.pts : 0); lockedN++; } else if (idxOf.has(pid)) sim.push({ pid, ix: idxOf.get(pid), slot: slots[si] || 'FLEX' });
+      if (lock) { const got = (row?.players_points?.[pid] ?? 0) + (lock === 'in_game' ? 0.5 * pj.pts : 0); fixed += got; lockedN++; locked.push({ pid, team: pj.team, pts: got }); } else if (idxOf.has(pid)) sim.push({ pid, ix: idxOf.get(pid), slot: slots[si] || 'FLEX' });
     });
     // When a starter is ruled out before kickoff the manager swaps in the best bench player who fits the slot.
     // A player who leaves mid-game cannot be replaced.
@@ -406,16 +406,16 @@ function assemble(ctx, S, w, raw, { outside = new Map(), projBy, lockedTeams, ba
       }
       score[i] = v; if (sat) anySit++; if (left) anyExit++; if (sat || left) hit[i] = 1;
     }
-    return { fixed, lockedN, sleeper, score, sim, hit, subN, holes, anySit, anyExit, bench };
+    return { fixed, lockedN, locked, sleeper, score, sim, hit, subN, holes, anySit, anyExit, bench };
   };
   const teams = S.teams.map((t) => {
     const { row, roster } = rosterOf(t);
     const set = (row?.starters || []).filter((x) => x && x !== '0');
     let lineup, lineupSrc;
     if (useSet && set.length) { lineup = row.starters; lineupSrc = 'set'; } else { lineup = bestLineup(t, roster); lineupSrc = 'best'; }
-    const { fixed, lockedN, sleeper, score, sim, hit, subN, holes, anySit, anyExit } = evalLineup(t, row, roster, lineup);
+    const { fixed, lockedN, locked, sleeper, score, sim, hit, subN, holes, anySit, anyExit } = evalLineup(t, row, roster, lineup);
     const risks = sim.map((s) => ({ pid: s.pid, status: statusOf(s.pid), sit: sit[s.ix], exit: exit[s.ix], proj: projBy.get(s.pid)?.pts || 0, sub: s.subs[0] || null })).sort((a, b) => b.sit * b.proj - a.sit * a.proj);
-    return { t, rid: t.rid, lineup, lineupSrc, fixed, lockedN, sleeper, score, hit, starters: sim.map((s) => ({ pid: s.pid, ix: s.ix, slot: s.slot })), actual: backtest ? row?.points ?? null : null, ...summarize(score),
+    return { t, rid: t.rid, lineup, lineupSrc, fixed, lockedN, locked, sleeper, score, hit, starters: sim.map((s) => ({ pid: s.pid, ix: s.ix, slot: s.slot, subs: s.subs.map((b) => b.ix) })), actual: backtest ? row?.points ?? null : null, ...summarize(score),
       inj: { anySit: anySit / N, anyExit: anyExit / N, subs: subN / N, holes: holes / N, risks } };
   });
   const byRid = new Map(teams.map((x) => [x.rid, x]));
@@ -493,7 +493,11 @@ function assemble(ctx, S, w, raw, { outside = new Map(), projBy, lockedTeams, ba
   }
   const propFit = props.length ? summarizeProps(props, labels) : null;
 
-  return { w, N, W: { players, games: raw.games, coef: raw.coef }, pts, fl, sumSt: raw.sumSt, hist: raw.hist, nAct: raw.nAct, gs, priors: raw.priors, teams, byRid, pairs, med, backtest, ahead,
+  // kickoff of every team's game this week (ESPN's time when it has one, else the schedule's date)
+  const kicks = {};
+  for (const g of gamesAll) { kicks[g.home] = g.date; kicks[g.away] = g.date; }
+  for (const e of market.events || []) if (e.kick) { kicks[e.home] = e.kick; kicks[e.away] = e.kick; }
+  return { w, N, kicks, W: { players, games: raw.games, coef: raw.coef }, pts, fl, sumSt: raw.sumSt, hist: raw.hist, nAct: raw.nAct, gs, priors: raw.priors, teams, byRid, pairs, med, backtest, ahead,
     lockedGames: gamesAll.length - nG, shortTeams: [...shortTeams], gameLines,
     // lineup what-ifs: score any lineup for a fantasy team in every trial, with the same rules as its real lineup
     lineupTools: (rid) => {
