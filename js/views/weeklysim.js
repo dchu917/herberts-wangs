@@ -410,7 +410,7 @@ function backtestBlock(bt) {
 function renderResult(res, ctx, out) {
   const S = ctx.S;
   if (res.empty) { out.innerHTML = `<div class="card"><p class="muted">Sleeper has no projections or schedule for Week ${res.w}.</p></div>`; return; }
-  const mine = res.teams.find((x) => x.t.ownerId === CONFIG.trackUserId);
+  const mine = null; // league-wide: no team is singled out
   const myPair = mine && res.pairs.find((p) => p.a === mine || p.b === mine);
   const snaps = res.gs.reduce((a, g) => a + g.tc[P.TC.DROP] + g.tc[P.TC.RUN] + g.tc[P.TC.KNEEL] + g.tc[P.NTC + P.TC.DROP] + g.tc[P.NTC + P.TC.RUN] + g.tc[P.NTC + P.TC.KNEEL], 0);
   const myWin = myPair ? (myPair.a === mine ? myPair.pA : 1 - myPair.pA) : null;

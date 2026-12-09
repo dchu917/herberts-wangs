@@ -3,10 +3,9 @@
 // built from one play-by-play simulation of every remaining week (see js/worlds.js and js/sim.js).
 // Injury history and the trade market are a saved snapshot of the Antigravity analytics pipeline
 // (data/model/*.json, copied by tools/sync_model.sh). All tab/toggle state lives in the hash:
-// #/model/<tab>/<a>/<b>.
+// Shown as tabs of the Playoffs page (#/playoffs/<tab>/<a>/<b>) and the Analytics page (#/analytics/<tab>/<a>/<b>).
 import { esc, fmt, fmt1, pct, signed, mean, teamChip, playerCell, posBadge, sortableTable, scorePoints } from '../util.js';
 import { barList, lineChart, seqColor, seqText, divColor, probBar } from '../charts.js';
-import { CONFIG } from '../config.js';
 import { api } from '../api.js';
 import { weekGames } from '../analytics.js';
 import { worldStats, weekMatrix, injuryCost, dependency, leverage, lineupOptions, beatMedian, beats, describeWorld, roundName, carryOver, worldInjuries } from '../worlds.js';
@@ -24,11 +23,9 @@ const load = (name) => {
   return cache.get(name);
 };
 
-const TABS = [
-  ['odds', 'Title odds'], ['paths', 'Playoff paths'], ['dependency', 'Roster dependency'], ['projections', 'Weekly projections'], ['lineup', 'Lineup lab'],
-  ['injuries', 'Injury history'], ['market', 'Trade market'],
-];
-const SNAPSHOT = new Set(['injuries', 'market']);
+// Where each tab lives now. The old #/model/<tab> links are sent on to these.
+export const MODEL_ROUTES = { odds: 'playoffs/odds', paths: 'playoffs/paths', dependency: 'analytics/dependency', projections: 'analytics/projections', lineup: 'analytics/lineup', injuries: 'analytics/injuries' };
+const SNAPSHOT = new Set(['injuries']);
 
 const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 const p1 = (v, d = 1) => (v == null ? '–' : `${Number(v).toFixed(d)}%`);
@@ -48,8 +45,8 @@ function kit(ctx, mc) {
   const base = mc?.injury_regimes?.['1x'] || [];
   const dnToRid = new Map(base.map((r) => [r.display_name, r.roster_id]));
   const ridToDn = new Map(base.map((r) => [r.roster_id, r.display_name]));
-  const mine = S?.teams.find((t) => t.ownerId === CONFIG.trackUserId || (t.coOwners || []).includes(CONFIG.trackUserId));
-  const meRid = mc ? dnToRid.get(CONFIG.trackUsername) ?? null : mine?.rid ?? null;
+  // The site is league-wide: no team is singled out.
+  const mine = null, meRid = null;
   const chip = (rid, dn, sub) => {
     const t = (!mc || live) && rid != null ? ctx.team(rid) : null;
     if (t) return teamChip(t, { size: 20, sub: sub != null ? esc(sub) : dn ? esc(dn) : '' });
@@ -119,13 +116,15 @@ async function tabOdds(ctx, K, regime = 'base') {
     const s = st.byRid[t.rid], b = B.stats.byRid[t.rid], d = sim.dists[w0]?.[t.rid] || {}, c = costs.map((x) => x[t.rid]).filter((v) => v != null);
     return { t, ...s, dChamp: (s.champ - b.champ) * 100, dPo: (s.playoff - b.playoff) * 100, wkMean: d.mean, wkSd: d.sd, wkScore: d.score, injCost: c.length ? mean(c) : null };
   });
-  const me = rows.find((r) => K.isMe(r.rid)), fav = [...rows].sort((a, b) => b.champ - a.champ)[0];
-  const meP90 = me?.wkScore?.length ? qOf(sortedCopy(me.wkScore), 0.9) : null;
+  const fav = [...rows].sort((a, b) => b.champ - a.champ)[0];
+  const open = rows.filter((r) => r.playoff > 0.0005 && r.playoff < 0.9995), locked = rows.filter((r) => r.playoff >= 0.9995).length;
+  const coin = [...open].sort((a, b) => Math.abs(a.playoff - 0.5) - Math.abs(b.playoff - 0.5))[0];
+  const topFinal = st.finals?.[0], hot = rows.filter((r) => r.wkMean != null).sort((a, b) => b.wkMean - a.wkMean)[0];
   const tiles = `<div class="tiles">
-    ${me ? tile(`${esc(me.t.name)} · playoffs`, pp(me.playoff), `${me.t.wins}–${me.t.losses} · ${fmt1(me.wins)} expected wins`) : ''}
-    ${me ? tile(`${esc(me.t.name)} · title`, pp(me.champ), me.champIfIn != null && me.playoff < 0.9995 ? `${pp(me.champIfIn)} if they make the playoffs` : `${pp(me.final)} to reach the final`) : ''}
-    ${me && me.wkMean != null ? tile(`Week ${w0} projection`, `${fmt1(me.wkMean)} <span class="muted small">± ${fmt1(me.wkSd)}</span>`, meP90 != null ? `Top-10% week: ${fmt1(meP90)}` : '') : ''}
     ${tile('Title favorite', K.chip(fav.rid), `${pp(fav.champ)} to win it all`)}
+    ${topFinal ? tile('Most likely final', pp(topFinal.p), `${esc(K.name(topFinal.a))} vs ${esc(K.name(topFinal.b))}`) : ''}
+    ${open.length ? tile('Playoff race', `${open.length} teams for ${Math.max(0, P - locked)} spot${P - locked === 1 ? '' : 's'}`, coin ? `Closest call: ${esc(K.name(coin.rid))} at ${pp(coin.playoff)}` : '') : tile('Playoff race', 'Settled', `All ${P} spots are decided`)}
+    ${hot ? tile(`Week ${w0} top projection`, `${fmt1(hot.wkMean)} <span class="muted small">± ${fmt1(hot.wkSd)}</span>`, esc(K.name(hot.rid))) : ''}
   </div>`;
 
   const cols = [
@@ -220,7 +219,7 @@ async function tabOdds(ctx, K, regime = 'base') {
 
   return {
     html: `${tiles}
-    ${section('Playoff and title odds', `${REG[regime][2]} · ${sim.trials.toLocaleString()} worlds`, `<div class="filters">${seg(Object.entries(REG).map(([k, v]) => [k, v[0]]), regime, (k) => `#/model/odds/${k}`)}</div>${table.html}${lede}`)}
+    ${section('Playoff and title odds', `${REG[regime][2]} · ${sim.trials.toLocaleString()} worlds`, `<div class="filters">${seg(Object.entries(REG).map(([k, v]) => [k, v[0]]), regime, (k) => `#/playoffs/odds/${k}`)}</div>${table.html}${lede}`)}
     ${section('Seed distribution', 'Percent chance of each final seed · line marks the playoff cut', seedHeat)}
     ${extra}`,
     mount: () => { table.mount(); mountWorld?.(); },
@@ -236,7 +235,7 @@ async function tabPaths(ctx, K, ridArg, wkArg) {
   if (!cont.length) cont = [...ctx.S.teams];
   const selRid = cont.some((c) => String(c.rid) === String(ridArg)) ? Number(ridArg) : (cont.some((c) => K.isMe(c.rid)) ? K.meRid : cont[0].rid);
   const ws = B.wsBy[wk], h2h = (ws._h2h ||= weekMatrix(ws));
-  const href = (r, w) => `#/model/paths/${r}/${w}`;
+  const href = (r, w) => `#/playoffs/paths/${r}/${w}`;
 
   const matrix = `<div class="table-wrap"><table class="data heat h2h"><thead><tr><th>Row beats column</th>${cont.map((c) => `<th class="num" title="${esc(c.name)}">${esc(K.short(c.rid))}</th>`).join('')}<th class="num">Proj</th><th class="num">± SD</th><th class="num">10th–90th</th></tr></thead><tbody>${cont.map((a) => {
     const x = ws.byRid.get(a.rid) || {};
@@ -313,7 +312,7 @@ async function tabDependency(ctx, K, wkArg) {
   const t2 = sortableTable(cols2, starters, { initial: { key: 'swing', dir: -1 }, rowAttr: (r) => K.meAttr(r.rid) });
 
   return {
-    html: `${section(`How few players each team depends on · ${B.weekLabel(wk)}`, '"Bust" and "boom" mean the top three combine for a bottom-quarter or top-quarter week', `<div class="filters">${seg(B.weeks.map((w) => [w, B.weekLabel(w)]), wk, (k) => `#/model/dependency/${k}`)}</div>${t1.html}<p class="muted small foot">A starter's share is how much of the team's week-to-week swing moves with his own score, so teammates in the same NFL game count for more than their own spread.</p>`)}
+    html: `${section(`How few players each team depends on · ${B.weekLabel(wk)}`, '"Bust" and "boom" mean the top three combine for a bottom-quarter or top-quarter week', `<div class="filters">${seg(B.weeks.map((w) => [w, B.weekLabel(w)]), wk, (k) => `#/analytics/dependency/${k}`)}</div>${t1.html}<p class="muted small foot">A starter's share is how much of the team's week-to-week swing moves with his own score, so teammates in the same NFL game count for more than their own spread.</p>`)}
     ${section('Highest-leverage starters', `Top ${starters.length} of ${lev.length} starters by how far they move their own team's title odds · Weeks ${sim.weeks[0]}–${sim.weeks[sim.weeks.length - 1]}`, `${t2.html}<p class="muted small foot">"Busts" and "booms" are the quarter of worlds where his points across the remaining weeks are lowest and highest. Each quarter is ${(sim.trials / 4).toLocaleString()} worlds, so swings of two or three points are noise.</p>`)}`,
     mount: () => { t1.mount(); t2.mount(); },
   };
@@ -376,18 +375,19 @@ async function tabProjections(ctx, K, ridArg) {
 
   return `${section('Projected vs actual by week', 'Played weeks show the actual score, blue = beat Sleeper\'s projection, red = fell short · later weeks show the simulated average', `${heat}<p class="muted small foot">${all.length ? `Sleeper's projections were off by ${fmt1(mae)} points on average per team-week, and teams scored ${signed(bias)} points vs projection on average.` : ''} Playoff weeks are shown for every team, whether or not it is still playing.</p>`)}
     ${section('Who beats their projection', 'Average points scored minus Sleeper\'s projection for the lineup that started, played weeks', bars)}
-    ${section(`${esc(K.name(selRid))}: week by week`, 'Dashed = projection going in (Sleeper for played weeks, simulated average after)', `<div class="filters">${seg(order.map((r) => [r, esc(K.name(r))]), selRid, (k) => `#/model/projections/${k}`)}</div>${chart}${futTable}`)}`;
+    ${section(`${esc(K.name(selRid))}: week by week`, 'Dashed = projection going in (Sleeper for played weeks, simulated average after)', `<div class="filters">${seg(order.map((r) => [r, esc(K.name(r))]), selRid, (k) => `#/analytics/projections/${k}`)}</div>${chart}${futTable}`)}`;
 }
 
 /* ---------------------------------------------------------------- lineup */
-async function tabLineup(ctx, K, wkArg) {
+async function tabLineup(ctx, K, wkArg, ridArg) {
   const B = await worldCtx(ctx), { S, sim, stats } = B;
-  const meRid = K.meRid;
-  if (meRid == null || !B.weeks.length) return section('Lineup lab', '', `<p class="muted">${meRid == null ? `${esc(CONFIG.trackUsername)} has no team in this season.` : 'No weeks are left to simulate.'}</p>`);
+  const order = [...S.teams].sort((a, b) => a.name.localeCompare(b.name));
+  const meRid = (order.find((t) => String(t.rid) === String(ridArg)) || [...S.teams].sort((a, b) => stats.byRid[b.rid].champ - stats.byRid[a.rid].champ)[0])?.rid ?? null;
+  if (meRid == null || !B.weeks.length) return section('Lineup lab', '', '<p class="muted">No weeks are left to simulate.</p>');
   const wk = B.weeks.includes(Number(wkArg)) ? Number(wkArg) : B.weeks[0];
   const ws = B.wsBy[wk], me = esc(K.name(meRid)), round = B.roundOf(wk);
-  const weekSeg = `<div class="filters">${seg(B.weeks.map((w) => [w, B.weekLabel(w)]), wk, (k) => `#/model/lineup/${k}`)}</div>`;
-  const lede = `<p class="muted small m-lede">For ${me} only. Each row is a legal starting lineup scored in the same simulated games as everyone else, so a swap can win more often than a higher-projected lineup when it shares an NFL game with (or against) the opponent's players.</p>`;
+  const weekSeg = `<div class="filters">${seg(order.map((t) => [t.rid, esc(t.name)]), meRid, (r) => `#/analytics/lineup/${wk}/${r}`)}</div><div class="filters">${seg(B.weeks.map((w) => [w, B.weekLabel(w)]), wk, (k) => `#/analytics/lineup/${k}/${meRid}`)}</div>`;
+  const lede = `<p class="muted small m-lede">Pick a team. Each row is a legal starting lineup for ${me} scored in the same simulated games as everyone else, so a swap can win more often than a higher-projected lineup when it shares an NFL game with (or against) the opponent's players.</p>`;
   const swapLabel = (o) => {
     const tags = `${o.base ? `<span class="tag">${o.src === 'set' ? 'Set on Sleeper' : 'Current'}</span> ` : ''}${o.chalk ? '<span class="tag fa">Highest projected</span> ' : ''}`;
     if (!o.swaps.length) return `${tags}${o.base && o.chalk ? 'No changes' : ''}`;
@@ -495,120 +495,33 @@ async function tabInjuries(ctx, K, mc, ridArg) {
   return {
     html: `${section('2026 injury cost', 'Weeks 1–12 · league average ' + fmt1(focus.avg?.mor) + ' MOR points', `<p class="muted small m-lede">MOR ("missed over replacement") is the points a team lost because an injured starter sat: his healthy projection minus what the replacement who actually started was projected for.</p>${table.html}`)}
     ${section('Wins gained or lost to injuries', 'Expected wins with actual injuries minus expected wins with everyone healthy', bars)}
-    ${section(`${esc(sel.dn)}: who was missed`, esc(sel.tn || ''), `<div class="filters">${seg(teams.map((t) => [t.rid, esc(t.dn)]), sel.rid, (k) => `#/model/injuries/${k}`)}</div>${starterTable}${igList}<h3 class="m-sub">Results that injuries flipped</h3>${flipList}`)}
+    ${section(`${esc(sel.dn)}: who was missed`, esc(sel.tn || ''), `<div class="filters">${seg(teams.map((t) => [t.rid, esc(t.dn)]), sel.rid, (k) => `#/analytics/injuries/${k}`)}</div>${starterTable}${igList}<h3 class="m-sub">Results that injuries flipped</h3>${flipList}`)}
     ${section('Three-year injury ledger', '2024–2026 MOR points by season', allTable)}`,
     mount: table.mount,
   };
 }
 
-/* ---------------------------------------------------------------- market */
-async function tabMarket(ctx, K, mc, sub = 'values') {
-  const ks = await load('ktc_stack_arbitrage');
-  const SUBS = [['values', 'Player values'], ['stacks', 'Two-player stacks'], ['buys', `${CONFIG.trackUsername} buy targets`], ['trades', 'Fair trade ideas']];
-  if (!SUBS.some((s) => s[0] === sub)) sub = 'values';
-  const ktc = (v) => Number(v).toLocaleString('en-US');
-  const note = `<p class="muted small m-lede">KTC = KeepTradeCut dynasty trade value (0–9,999). ${esc(ks.scale_note || '')}. The league trade deadline was Week ${esc(ks.trade_deadline)}, so trade ideas here are for reference and the offseason.</p>`;
-  const head = `${note}<div class="filters">${seg(SUBS, sub, (k) => `#/model/market/${k}`)}</div>`;
-  let body, mount = null, title, subtitle;
-
-  if (sub === 'values') {
-    const cols = [
-      { key: 'name', label: 'Player', sort: (r) => r.name.toLowerCase(), render: (r) => K.pl(r.pid, r.name, r.pos) },
-      { key: 'owner', label: 'Team', sort: (r) => (r.owner || '').toLowerCase(), render: (r) => `<span class="${K.isMe(r.rid) ? 'm-me' : ''}">${esc(r.owner || 'Free agent')}</span>` },
-      { key: 'age', label: 'Age', num: true, render: (r) => fmt1(r.age) },
-      { key: 'pos_rank', label: 'Rank', num: true, sort: (r) => -(parseInt(String(r.pos_rank).replace(/\D/g, ''), 10) || 999), render: (r) => esc(r.pos_rank) },
-      { key: 'ktc', label: 'KTC value', num: true, render: (r) => `<b>${ktc(r.ktc)}</b>` },
-      { key: 'mu', label: 'Proj / game', num: true, render: (r) => fmt1(r.mu) },
-      { key: 'p90', label: 'Top-10% game', num: true, render: (r) => fmt1(r.p90) },
-      { key: 'mu_per_1k_ktc', label: 'Pts per 1k KTC', num: true, title: 'Projected points per 1,000 KTC of trade value: higher = cheaper production', render: (r) => fmt(r.mu_per_1k_ktc, 2) },
-      { key: 'p90_per_1k_ktc', label: 'Ceiling per 1k KTC', num: true, render: (r) => fmt(r.p90_per_1k_ktc, 2) },
-    ];
-    const t = sortableTable(cols, ks.single_players, { initial: { key: 'ktc', dir: -1 }, rowAttr: (r) => K.meAttr(r.rid) });
-    title = 'Trade value vs production'; subtitle = `${ks.single_players.length} players · sort by "Pts per 1k KTC" to find cheap production`;
-    body = t.html; mount = t.mount;
-  } else if (sub === 'stacks') {
-    const rows = ks.stacks;
-    const sc = xyScatter({
-      points: rows.map((s) => ({ x: s.ktc_sum, y: s.p95, rank: s.p95, label: `${s.name1.split(' ').slice(-1)[0]} + ${s.name2.split(' ').slice(-1)[0]}`, tip: `<div class="tip-title">${esc(s.name1)} + ${esc(s.name2)} (${esc(s.tm1)})</div>${ktc(s.ktc_sum)} KTC · proj ${fmt1(s.mu_sum)} · top-5% week ${fmt1(s.p95)}` })),
-      xLabel: 'Combined KTC value (lower = cheaper)', yLabel: 'Top-5% combined week (pts)', xFmt: (v) => `${(v / 1000).toFixed(0)}k`,
-    });
-    const cols = [
-      { key: 'pair', label: 'Pair', sort: (r) => r.name1.toLowerCase(), render: (r) => `<b>${esc(r.name1)}</b> ${posBadge(r.pos1)} + <b>${esc(r.name2)}</b> ${posBadge(r.pos2)} <span class="muted small">${esc(r.tm1)}</span>` },
-      { key: 'own', label: 'Owned by', sort: (r) => r.own1 || '', render: (r) => `<span class="small">${esc(r.own1 === r.own2 ? r.own1 : `${r.own1 || 'FA'} / ${r.own2 || 'FA'}`)}</span>` },
-      { key: 'ktc_sum', label: 'KTC', num: true, render: (r) => ktc(r.ktc_sum) },
-      { key: 'mu_sum', label: 'Proj', num: true, render: (r) => fmt1(r.mu_sum) },
-      { key: 'sd', label: '± SD', num: true, render: (r) => fmt1(r.sd) },
-      { key: 'two_cov', label: 'Stack boost', num: true, title: 'Extra variance from the two scoring together (2 × covariance). Positive = they boom together.', render: (r) => dNum(r.two_cov, 0) },
-      { key: 'p90', label: 'Top-10% week', num: true, render: (r) => fmt1(r.p90) },
-      { key: 'p95', label: 'Top-5% week', num: true, render: (r) => `<b>${fmt1(r.p95)}</b>` },
-      { key: 'ceil', label: 'Ceiling per 1k KTC', num: true, sort: (r) => r.p95 / r.ktc_sum, render: (r) => fmt((r.p95 / r.ktc_sum) * 1000, 2) },
-    ];
-    const t = sortableTable(cols, rows, { initial: { key: 'p95', dir: -1 } });
-    title = 'Same-team stacks'; subtitle = `${rows.length} QB/RB/WR/TE pairs from one NFL team · upper-left = big ceiling for little trade value`;
-    body = `${sc}${t.html}`; mount = t.mount;
-  } else if (sub === 'buys') {
-    const B = ks.dchu_buy_sim, b0 = B.baseline;
-    const cols = [
-      { key: 'name', label: 'Player', sort: (r) => r.name.toLowerCase(), render: (r) => K.pl(r.pid, r.name, r.pos) },
-      { key: 'owner', label: 'Seller', sort: (r) => r.owner.toLowerCase(), render: (r) => `${esc(r.owner)} <span class="muted small">${esc(r.seller_tier || '')}</span>` },
-      { key: 'ktc', label: 'KTC', num: true, render: (r) => ktc(r.ktc) },
-      { key: 'po_mu', label: 'Playoff proj', num: true, render: (r) => fmt1(r.po_mu) },
-      { key: 'd_po', label: 'Δ playoffs', num: true, render: (r) => dPct(r.d_po) },
-      { key: 'ch', label: 'New title %', num: true, render: (r) => p1(r.ch, 2) },
-      { key: 'd_ch', label: 'Δ title', num: true, render: (r) => `<b>${dPct(r.d_ch)}</b>` },
-      { key: 'roi_ch_per_1k', label: 'Δ title per 1k KTC', num: true, render: (r) => fmt(r.roi_ch_per_1k, 2) },
-      { key: 'rep', label: 'Would replace', sort: (r) => r.replaced_note || '', render: (r) => `<span class="small muted">${esc(r.replaced_note || '')}</span>` },
-    ];
-    const t = sortableTable(cols, B.singles, { initial: { key: 'd_ch', dir: -1 } });
-    const combos = plainTable(['Two-player package', 'Sellers', ['KTC', 'num'], ['Δ playoffs', 'num'], ['New title %', 'num'], ['Δ title', 'num'], ['Δ title per 1k KTC', 'num']],
-      (B.combos || []).map((c) => `<tr><td class="m-wrap"><b>${esc(c.names)}</b> <span class="muted small">${esc(String(c.label || '').split(':')[0])}</span></td><td class="small">${esc(c.owners)}</td><td class="num">${ktc(c.ktc)}</td><td class="num">${dPct(c.d_po)}</td><td class="num">${p1(c.ch, 2)}</td><td class="num"><b>${dPct(c.d_ch)}</b></td><td class="num">${fmt(c.roi_ch_per_1k, 2)}</td></tr>`));
-    title = `What adding one player does to ${esc(CONFIG.trackUsername)}'s odds`; subtitle = `Baseline when this was run: ${p1(b0.po)} playoffs · ${p1(b0.ch, 2)} title`;
-    body = `${t.html}<h3 class="m-sub">Packages</h3>${combos}`; mount = t.mount;
-  } else {
-    const F = ks.fair_trades, b0 = F.baseline;
-    const CAT = { ir_arb: 'Injured-star swap', bench_arb: 'Bench surplus', win_win: 'Win-win', youth_pivot: 'Youth for production', pick_arb: 'Picks for production' };
-    const cols = [
-      { key: 'cat', label: 'Type', sort: (r) => r.cat, render: (r) => `<span class="tag">${esc(CAT[r.cat] || r.cat)}</span>` },
-      { key: 'partner', label: 'Partner', sort: (r) => r.partner.toLowerCase(), render: (r) => `${esc(r.partner)} <span class="muted small">${p1(r.p_po0, 0)} playoffs</span>` },
-      { key: 'give', label: `${CONFIG.trackUsername} gives`, sort: (r) => r.give_lbl, render: (r) => `<span class="m-wrap">${esc(r.give_lbl)} <span class="muted small">${ktc(r.ktc_give)}</span></span>` },
-      { key: 'get', label: 'Gets', sort: (r) => r.get_lbl, render: (r) => `<span class="m-wrap"><b>${esc(r.get_lbl)}</b> <span class="muted small">${esc(r.get_pos_tm || '')} · ${ktc(r.ktc_get)}</span></span>` },
-      { key: 'ktc_diff', label: 'KTC diff', num: true, title: 'KTC given minus KTC received', render: (r) => signed(r.ktc_diff, 0) },
-      { key: 'ch14', label: 'New title %', num: true, render: (r) => p1(r.ch14, 2) },
-      { key: 'd_ch14', label: 'Δ title', num: true, render: (r) => `<b>${dPct(r.d_ch14)}</b>` },
-      { key: 'why', label: 'Why the partner says yes', sort: (r) => r.why_partner || '', render: (r) => `<span class="small muted m-wrap">${esc(r.why_partner || '')}</span>` },
-    ];
-    const t = sortableTable(cols, F.trades, { initial: { key: 'd_ch14', dir: -1 } });
-    title = 'Value-matched trade ideas'; subtitle = `${F.trades.length} swaps within 14% KTC of even · baseline ${p1(b0.ch, 2)} title`;
-    body = t.html; mount = t.mount;
-  }
-  return { html: section(title, subtitle, `${head}${body}`), mount };
-}
-
 /* ------------------------------------------------------------------ view */
-export default async function model(ctx, tab = 'odds', a, b) {
-  if (!TABS.some((t) => t[0] === tab)) tab = 'odds';
-  const tabs = `<div class="filters m-tabs">${seg(TABS, tab, (k) => `#/model/${k}`)}</div>`;
-  let head, out;
+/** One tab's content, without a tab bar: { note, html, mount }. Used by the Playoffs and Analytics pages. */
+export async function modelTab(ctx, tab, a, b) {
+  let note = '', out;
   try {
     if (SNAPSHOT.has(tab)) {
       const mc = await load('monte_carlo_results');
       const K = kit(ctx, mc);
-      head = `<div class="m-head">${tabs}<p class="muted small">This tab is a saved snapshot from the Antigravity model, as of ${esc(mc.as_of)}. It is not live and is not built from the simulation. Rerun <code>tools/sync_model.sh</code> to refresh.${K.live ? '' : ' Team data is for the 2026 season.'}</p></div>`;
-      out = await (tab === 'injuries' ? tabInjuries : tabMarket)(ctx, K, mc, a, b);
+      note = `<p class="muted small">This tab is a saved snapshot from the Antigravity model, as of ${esc(mc.as_of)}. It is not live and is not built from the simulation. Rerun <code>tools/sync_model.sh</code> to refresh.${K.live ? '' : ' Team data is for the 2026 season.'}</p>`;
+      out = await tabInjuries(ctx, K, mc, a, b);
     } else if (!ctx.canSim()) {
-      head = `<div class="m-head">${tabs}</div>`;
-      out = section('Nothing left to simulate', '', `<p class="muted">${ctx.S.complete ? 'This season is finished, so there are no remaining games to build worlds from.' : 'Worlds are built once at least one week has been played.'} Injury history and Trade market are still available above.</p>`);
+      out = section('Nothing left to simulate', '', `<p class="muted">${ctx.S.complete ? 'This season is finished, so there are no remaining games to build worlds from.' : 'Worlds are built once at least one week has been played.'}</p>`);
     } else {
       const K = kit(ctx, null), sim = await ctx.sim(ctx.S);
-      const w0 = sim.weeks[0], w1 = sim.weeks[sim.weeks.length - 1], n = Object.values(sim.dists[w0] || {}).find((d) => d?.score?.length)?.score.length;
-      head = `<div class="m-head">${tabs}<p class="muted small">Built from ${sim.trials.toLocaleString()} worlds. Each world is one complete version of the rest of the season, played in order: the NFL games of Week ${w0} snap by snap, then Week ${w0 + 1} starting from the injuries that world's Week ${w0} left behind, and so on to Week ${w1}. Every fantasy lineup is scored from those same games, then the standings and the bracket are settled. Rerun a week in <a href="#/weeklysim">Weekly Simulation</a> and these numbers follow.</p></div>`;
+      const w0 = sim.weeks[0], w1 = sim.weeks[sim.weeks.length - 1];
+      note = `<p class="muted small">Built from ${sim.trials.toLocaleString()} worlds. Each world is one complete version of the rest of the season, played in order: the NFL games of Week ${w0} snap by snap${w1 > w0 ? `, then Week ${w0 + 1} starting from the injuries that world's Week ${w0} left behind, and so on to Week ${w1}` : ''}. Every fantasy lineup is scored from those same games, then the standings and the bracket are settled. Rerun a week in <a href="#/weeklysim">Weekly Simulation</a> and these numbers follow.</p>`;
       out = await { odds: tabOdds, paths: tabPaths, dependency: tabDependency, projections: tabProjections, lineup: tabLineup }[tab](ctx, K, a, b);
     }
   } catch (e) {
     console.error(e);
-    head ||= `<div class="m-head">${tabs}</div>`;
     out = `<div class="card error"><h2>Couldn't build this tab</h2><p>${esc(e.message)}</p></div>`;
   }
-  const html = typeof out === 'string' ? out : out.html;
-  return { html: `${head}${html}`, mount: typeof out === 'string' ? null : out.mount };
+  return { note, html: typeof out === 'string' ? out : out.html, mount: typeof out === 'string' ? null : out.mount };
 }

@@ -6,7 +6,7 @@ import { simulate } from './sim.js';
 import { runWeek, makeFeed, DEFAULT_TRIALS } from './weeksim.js';
 import { initTooltips, lineChart } from './charts.js';
 import { esc, fmt1, headshot, posBadge, teamChip, mean } from './util.js';
-import { views, NAV, SECTION, TITLES, HOME } from './views/index.js';
+import { views, NAV, TITLES, HOME, TABBED } from './views/index.js';
 
 const $ = (s) => document.querySelector(s);
 const ctx = { seasons: [], seasonId: null, S: null, A: null, players: null, simCache: new Map(), weekCache: new Map(), wsCache: new Map(), wsFeed: new Map(), wsTrials: DEFAULT_TRIALS };
@@ -108,7 +108,7 @@ ctx.ownerOf = (pid, S = ctx.S) => S.teams.find((t) => t.players.includes(pid));
 
 // ---- shell ----
 function renderNav(view) {
-  const active = SECTION[view] || view;
+  const active = view;
   $('#nav').innerHTML = NAV.map(([k, label]) => `<a href="#/${k}" class="${k === active ? 'active' : ''}" ${k === active ? 'aria-current="page"' : ''}>${label}</a>`).join('');
 }
 
@@ -221,7 +221,7 @@ async function boot() {
     return;
   }
   let lastKey = '';
-  const routeKey = () => { const { view, params } = parseRoute(); return view === 'model' ? `model/${params[0] || ''}` : `${view}/${params.join('/')}`; };
+  const routeKey = () => { const { view, params } = parseRoute(); return TABBED.has(view) ? `${view}/${params[0] || ''}` : `${view}/${params.join('/')}`; };
   lastKey = routeKey();
   window.addEventListener('hashchange', () => {
     const d = $('#player-dialog'); if (d.open) d.close();

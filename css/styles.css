@@ -359,3 +359,6 @@ dialog .tiles.small { margin-bottom: 6px; }
   .top-actions { flex-direction: column; }
   .bar-row { grid-template-columns: minmax(80px, 110px) 1fr 50px; }
 }
+
+footer a { text-decoration: underline; text-underline-offset: 2px; }
+footer a:hover { color: var(--text); }

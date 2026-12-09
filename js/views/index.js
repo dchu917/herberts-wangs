@@ -8,29 +8,44 @@ import playoffs from './playoffs.js';
 import analytics from './analytics.js';
 import history from './history.js';
 import about from './about.js';
-import model from './model.js';
+import { modelTab, MODEL_ROUTES } from './model.js';
 import weeklysim from './weeklysim.js';
 
-// The site leads with the simulation and what is counted from it. League reference pages
-// (players, transactions, draft, league history, how the numbers are made) sit together under Info.
-export const NAV = [
-  ['weeklysim', 'Weekly Simulation'], ['model', 'Model'], ['analytics', 'Analytics'], ['playoffs', 'Playoffs'],
-  ['standings', 'Standings'], ['matchups', 'Matchups'], ['teams', 'Teams'], ['info', 'Info'],
-];
-export const INFO = [['players', 'Players'], ['transactions', 'Transactions'], ['draft', 'Draft'], ['history', 'History'], ['about', 'How it works']];
+// The site is three sections: the weekly simulation, the playoff picture and analytics. The
+// tabs counted from simulated worlds (js/views/model.js) live inside Playoffs and Analytics.
+// League reference pages are not in the nav; the footer links to them and they share one tab bar.
+export const NAV = [['weeklysim', 'Weekly Simulation'], ['playoffs', 'Playoffs'], ['analytics', 'Analytics']];
 export const HOME = 'weeklysim';
-// which nav item a view belongs to, and its page title
-export const SECTION = { team: 'teams', info: 'info', ...Object.fromEntries(INFO.map(([k]) => [k, 'info'])) };
-export const TITLES = { ...Object.fromEntries(NAV), ...Object.fromEntries(INFO), team: 'Teams', info: 'Players' };
+const PLAYOFF_TABS = [['', 'Bracket'], ['odds', 'Title odds'], ['paths', 'Playoff paths']];
+const ANALYTICS_TABS = [['', 'League'], ['dependency', 'Roster dependency'], ['projections', 'Weekly projections'], ['lineup', 'Lineup lab'], ['injuries', 'Injury history']];
+export const INFO = [['standings', 'Standings'], ['matchups', 'Matchups'], ['teams', 'Teams'], ['players', 'Players'], ['transactions', 'Transactions'], ['draft', 'Draft'], ['history', 'History'], ['about', 'How it works']];
+// views whose first parameter is a tab: changing anything after it re-renders in place
+export const TABBED = new Set(['playoffs', 'analytics']);
+export const TITLES = { ...Object.fromEntries(INFO), ...Object.fromEntries(NAV), team: 'Teams', info: 'Standings' };
 
+const bar = (items, active, href) => `<div class="filters m-tabs"><div class="seg">${items.map(([k, l]) => `<a href="${href(k)}" class="${k === active ? 'active' : ''}">${l}</a>`).join('')}</div></div>`;
+const parts = (out) => (typeof out === 'string' ? { html: out, mount: null } : out);
+
+// A nav page with tabs: the first tab is the page's own view, the rest are counted from the worlds.
+const tabbed = (route, tabs, own) => async (ctx, tab = '', a, b) => {
+  const key = tabs.some(([k]) => k === tab) ? tab : '';
+  const out = key ? await modelTab(ctx, key, a, b) : parts(await own(ctx));
+  return { html: `<div class="m-head">${bar(tabs, key, (k) => `#/${route}${k ? `/${k}` : ''}`)}${out.note || ''}</div>${out.html}`, mount: out.mount };
+};
 const inInfo = (key, view) => async (ctx, ...params) => {
-  const out = await view(ctx, ...params);
-  const bar = `<div class="m-head"><div class="filters m-tabs"><div class="seg">${INFO.map(([k, l]) => `<a href="#/${k}" class="${k === key ? 'active' : ''}">${l}</a>`).join('')}</div></div></div>`;
-  return { html: bar + (typeof out === 'string' ? out : out.html), mount: typeof out === 'string' ? null : out.mount };
+  const out = parts(await view(ctx, ...params));
+  return { html: `<div class="m-head">${bar(INFO, key, (k) => `#/${k}`)}</div>${out.html}`, mount: out.mount };
+};
+// old #/model/<tab> links
+const model = async (ctx, tab = 'odds', ...rest) => {
+  location.replace(`#/${MODEL_ROUTES[tab] || 'playoffs/odds'}${rest.length ? `/${rest.map(encodeURIComponent).join('/')}` : ''}`);
+  return '<div class="loading"><span class="spinner"></span>Loading…</div>';
 };
 
 export const views = {
-  standings, matchups, teams: teamsList, team: teamView, playoffs, analytics, model, weeklysim,
-  players: inInfo('players', players), transactions: inInfo('transactions', transactions), draft: inInfo('draft', draft), history: inInfo('history', history), about: inInfo('about', about),
-  info: inInfo('players', players),
+  weeklysim, model,
+  playoffs: tabbed('playoffs', PLAYOFF_TABS, playoffs), analytics: tabbed('analytics', ANALYTICS_TABS, analytics),
+  standings: inInfo('standings', standings), matchups: inInfo('matchups', matchups), teams: inInfo('teams', teamsList), team: inInfo('teams', teamView),
+  players: inInfo('players', players), transactions: inInfo('transactions', transactions), draft: inInfo('draft', draft),
+  history: inInfo('history', history), about: inInfo('about', about), info: inInfo('standings', standings),
 };
