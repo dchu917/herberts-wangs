@@ -14,9 +14,11 @@ import { buildVolModel, spreadMult, typicalCv, outProb, carryProbs } from './vol
 import { loadWeekMarket, matchAthletes, summarizeProps } from './props.js';
 import { loadTendencies } from './tendencies.js';
 import { buildEquity, applyEquity } from './equity.js';
+import { loadEvents } from './props.js';
+import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from './gamepriors.js';
 
 export const DEFAULT_TRIALS = 5000;
-const ENGINE_V = 10; // bump to drop cached runs when the engine changes
+const ENGINE_V = 15; // bump to drop cached runs when the engine changes
 const POS = new Set(['QB', 'RB', 'WR', 'TE']);
 
 /* ------------------------------------------------------------ small stats */
@@ -115,6 +117,26 @@ export function loadEquity(S, through) {
   })());
   return eqMem.get(key);
 }
+// Every team's scoring record (js/gamepriors.js): final scores of this season's games through week
+// `through` and last season's, from ESPN's scoreboard. A finished week is kept for good.
+const ratMem = new Map();
+async function weekScores(season, w) {
+  const key = `hw-sc:${season}:${w}`;
+  try { const c = JSON.parse(localStorage.getItem(key)); if (c) return c; } catch { /* refetch */ }
+  const evs = await loadEvents(season, w, (u) => timed(u, 9000)).catch(() => []);
+  const fin = evs.filter((e) => e.state === 'post' && e.homeScore != null && e.awayScore != null).map(({ home, away, homeScore, awayScore }) => ({ home, away, homeScore, awayScore }));
+  if (evs.length && fin.length === evs.length) { try { localStorage.setItem(key, JSON.stringify(fin)); } catch { /* storage full */ } }
+  return fin;
+}
+export function loadRatings(S, through) {
+  const key = `${S.season}:${through}`;
+  if (!ratMem.has(key)) ratMem.set(key, (async () => {
+    const weeksOf = (season, n) => Promise.all(Array.from({ length: n }, (_, i) => weekScores(season, i + 1)));
+    const [cur, prev] = await Promise.all([weeksOf(S.season, through), weeksOf(String(Number(S.season) - 1), 18)]);
+    return teamRatings(cur, prev);
+  })());
+  return ratMem.get(key);
+}
 export function loadVolModel(S, w) {
   const through = Math.max(0, Math.min(w - 1, S.completed));
   const key = `hw-volm:${ENGINE_V}:${S.id}:${through}`;
@@ -209,11 +231,12 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   const simGames = gamesAll.filter((g) => backtest || !g.status || g.status === 'pre_game');
   const lockedTeams = new Map();
   if (!backtest) for (const g of gamesAll) if (g.status && g.status !== 'pre_game') { lockedTeams.set(g.home, g.status); lockedTeams.set(g.away, g.status); }
-  const [forecasts, market, volModel, actualRows, tend, equity] = await Promise.all([
+  const [forecasts, market, volModel, actualRows, tend, equity, ratings] = await Promise.all([
     backtest ? {} : forecastsFor(simGames), loadMarket(S.season, w, backtest).catch(() => EMPTY_MARKET), loadVolModel(S, replay ? start : w).catch(() => null),
     backtest ? api.weekStats(S.season, w).catch(() => null) : null,
     loadTendencies(S.season, timed).catch(() => ({})),
     loadEquity(S, known).catch(() => null),
+    loadRatings(S, known).catch(() => null),
   ]);
   // injury tags: ESPN's are dated and fresher; Sleeper's fill in anyone ESPN's rosters do not list
   const espnToPid = matchAthletes(market.athletes, Object.values(ctx.players).filter((p) => POS.has(p.pos)));
@@ -224,7 +247,7 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
 
   const chain = (replay || !backtest) && !!prior;
   const projBy = new Map(), rows = [];
-  let restored = 0;
+  let restored = 0; const restoredTeams = new Set(), backQb = new Map(), restoredPids = new Set(), qbLift = {};
   let projList = projRows;
   if (firstRows?.length) {
     // A player who was healthy when the playoffs began but has no projection this week was hurt in
@@ -239,7 +262,21 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
       if (!playing.has(team) || (cur && ptsOf(cur) >= 1)) continue;
       const row = { ...f, team };
       if (cur) projList[projList.indexOf(cur)] = row; else projList.push(row);
-      restored++;
+      restored++; restoredTeams.add(team); restoredPids.add(f.player_id);
+      if (f.player.position === 'QB' && (f.stats?.pass_att || 0) >= 15) backQb.set(team, f);
+    }
+    // A starting quarterback who is put back takes his job back: whoever filled in for him returns
+    // to the role he had that first week (or to none, if he had no projection then).
+    if (backQb.size) {
+      const first = new Map(firstRows.map((r) => [r.player_id, r])), was = (r) => first.get(r.player_id);
+      projList = projList.flatMap((r) => {
+        if (r.player?.position !== 'QB' || !backQb.has(r.team) || restoredPids.has(r.player_id) || (r.stats?.pass_att || 0) < 1.5) return [r];
+        const f0 = was(r);
+        if ((f0?.stats?.pass_att || 0) >= 15) return [r]; // he was a starter that week too
+        const tdQ = (x) => (x.stats?.pass_td || 0) + (x.stats?.rush_td || 0);
+        qbLift[r.team] = Math.max(qbLift[r.team] || 1, Math.min(1.3, tdQ(backQb.get(r.team)) / Math.max(0.5, tdQ(r))));
+        return f0 ? [{ ...f0, team: r.team }] : [];
+      });
     }
   }
   for (const r of projList) {
@@ -253,9 +290,16 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   }
   const lines = market.lines || {};
   const games = simGames.map((g) => {
-    const l = lines[g.home];
-    return { id: g.game_id, home: g.home, away: g.away, date: g.date, vegas: l ? [l.total / 2 - l.spread / 2, l.total / 2 + l.spread / 2] : null };
+    // A replay only knows the lines posted for its first week. Where a starting quarterback has been
+    // put back, the line already priced him out, so his team's side of it is lifted by how many more
+    // touchdowns he was projected for than the man who filled in (30% at most). A returning runner or
+    // receiver mostly takes work from teammates, so the line stands.
+    const lt = lineTarget(!replay || w === start ? lines[g.home] : null);
+    if (lt) [g.home, g.away].forEach((t, i) => { lt[i] *= qbLift[t] || 1; });
+    const o = outsideTarget(historyTarget(ratings, g.home, g.away), lt);
+    return { id: g.game_id, home: g.home, away: g.away, date: g.date, vegas: o?.pts || null, vegasW: o?.w ?? null, outside: o };
   });
+  const outside = new Map(games.map((g) => [g.id, g.outside]));
 
   // NFL-level results are cached: they depend on projections, injuries and weather, not on fantasy lineups
   const cacheKey = `ws:${S.id}:${w}${variant ? `:${variant}` : ''}`, ids = games.map((g) => g.id).join(',');
@@ -286,13 +330,13 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   }
   onProgress?.(0.99, 'Scoring fantasy teams…');
   const rowBy = new Map(rows.map((r) => [r.pid, r]));
-  const res = assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, replay, start, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead });
+  const res = assemble(ctx, S, w, raw, { outside, projBy, lockedTeams, backtest, replay, start, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead });
   Object.assign(res, { rows: engineRows, scoring: S.scoring, tend, start, variant, replay, restored, cached, runId: raw.runId || null, chainOf: raw.chainOf || null, chainedN: raw.chained || 0, ms: performance.now() - t0, at: new Date() });
   onProgress?.(1, '');
   return res;
 }
 
-function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, replay = false, start = null, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead }) {
+function assemble(ctx, S, w, raw, { outside = new Map(), projBy, lockedTeams, backtest, replay = false, start = null, gamesAll, market, volModel, targets, rowBy, statusOf, espnToPid, actualRows, ahead }) {
   const N = raw.trials, { players, pts, fl } = raw, nG = raw.games.length, lines = market.lines || {};
   // projPts is Sleeper's own number; eqPts is what the engine was given once the player's share of
   // the team's work was taken from his history instead (js/equity.js)
@@ -427,7 +471,8 @@ function assemble(ctx, S, w, raw, { projBy, lockedTeams, backtest, replay = fals
     const l = lines[g.home]; if (!l) return null;
     const hs = gs[gi].tc[P.TC.PTS] / N, as = gs[gi].tc[P.NTC + P.TC.PTS] / N, ev = evBy.get(g.home);
     const fin = backtest && ev?.state === 'post' && ev.homeScore != null && ev.awayScore != null;
-    return { ...l, simTotal: hs + as, simSpread: as - hs, actualTotal: fin ? ev.homeScore + ev.awayScore : null, actualSpread: fin ? ev.awayScore - ev.homeScore : null };
+    const o = outside.get(g.id), hist = o?.hist || null;
+    return { ...l, histTotal: hist ? hist[0] + hist[1] : null, histSpread: hist ? hist[1] - hist[0] : null, simTotal: hs + as, simSpread: as - hs, actualTotal: fin ? ev.homeScore + ev.awayScore : null, actualSpread: fin ? ev.awayScore - ev.homeScore : null };
   });
   const withLine = gameLines.filter(Boolean);
   const lineFit = withLine.length ? {

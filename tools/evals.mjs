@@ -21,7 +21,8 @@ import { TC, NTC } from '../js/pbp.js';
 import { tendencyUrl, parseByTeam, goTendencies } from '../js/tendencies.js';
 import { buildEquity, applyEquity } from '../js/equity.js';
 import { buildVolModel, targetCv, spreadMult, outProb, SPREAD_K } from '../js/volatility.js';
-import { loadWeekMarket, matchAthletes, summarizeProps, MEDIAN_MARKETS } from '../js/props.js';
+import { loadWeekMarket, loadEvents, matchAthletes, summarizeProps, MEDIAN_MARKETS } from '../js/props.js';
+import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from '../js/gamepriors.js';
 import { CONFIG } from '../js/config.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -77,6 +78,12 @@ const TEND = arg('tend', 'prev');
 // --equity 0..1: how much of each player's share of targets, carries and red-zone work comes from his
 // history on the team rather than his projection (1 = the site's setting, 0 = projections only)
 const EQUITY = Number(arg('equity', 1));
+// --hist / --line: how far each team's scoring moves from what the projections imply toward its own
+// scoring history and toward the closing line (defaults: the site's weights)
+const WH = Number(arg('hist', W_HIST)), WL = Number(arg('line', W_LINE)), WHA = Number(arg('histalone', process.argv.includes('--hist') ? WH : W_HIST_ALONE));
+const scoreWeeks = {};
+const scoresOf = async (season, w) => (scoreWeeks[`${season}:${w}`] ||= (await loadEvents(season, w, (u) => cached(u)).catch(() => [])).filter((e) => e.state === 'post'));
+const prevScores = WH || WHA ? await Promise.all(Array.from({ length: 18 }, (_, i) => scoresOf(Number(SEASON) - 1, i + 1))) : [];
 const equityFor = (w) => buildEquity(Array.from({ length: w - 1 }, (_, i) => stats[`${SEASON}:${i + 1}`] || []), Array.from({ length: 18 }, (_, i) => stats[`${Number(SEASON) - 1}:${i + 1}`] || []));
 const prevTeams = TEND === 'none' ? null : await cached(tendencyUrl(Number(SEASON) - 1));
 const tend = prevTeams ? goTendencies(null, parseByTeam(prevTeams), { prevW: 1, level: false }) : {};
@@ -89,7 +96,12 @@ for (let w = FROM; w <= TO; w++) {
   const [proj, market] = await Promise.all([cached(`${SLEEPER}/projections/nfl/${SEASON}/${w}?season_type=regular&${POSQ}`), loadWeekMarket(SEASON, w, (u) => cached(u), { props: true, closing: true })]);
   const actual = new Map((stats[`${SEASON}:${w}`] || []).filter((r) => r.stats?.gp).map((r) => [r.player_id, r.stats]));
   const model = volModelFor(w - 1); lastModel = model;
-  const games = schedule.filter((g) => g.week === w).map((g) => ({ id: g.game_id, home: g.home, away: g.away, date: g.date }));
+  const R = WH || WHA ? teamRatings(await Promise.all(Array.from({ length: w - 1 }, (_, i) => scoresOf(SEASON, i + 1))), prevScores) : null;
+  const evHome = new Map(market.events.map((e) => [e.home, e]));
+  const games = schedule.filter((g) => g.week === w).map((g) => {
+    const o = outsideTarget(R ? historyTarget(R, g.home, g.away) : null, WL ? lineTarget(evHome.get(g.home)) : null, { wHist: WH, wLine: WL, wHistAlone: WHA });
+    return { id: g.game_id, home: g.home, away: g.away, date: g.date, vegas: o?.pts || null, vegasW: o?.w ?? null, hist: o?.hist || null };
+  });
   const espnToPid = matchAthletes(market.athletes, sleeperPlayers);
   const eqW = EQUITY ? equityFor(w) : null;
   const sleeperPts = new Map((proj || []).map((r) => [r.player_id, scorePts(r.stats)])); // Sleeper's own number, whatever the shares do
@@ -139,7 +151,7 @@ for (let w = FROM; w <= TO; w++) {
       const ms = (f) => { let a = 0, b = 0; for (let t = 0; t < N; t++) { const v = f(t); a += v; b += v * v; } a /= N; return [a, Math.sqrt(Math.max(1e-9, b / N - a * a))]; };
       const dist = { h: ms((t) => H[t]), a: ms((t) => A[t]), m: ms((t) => H[t] - A[t]), tot: ms((t) => H[t] + A[t]) };
       for (const [ab, k] of [[g.home, b], [g.away, b + NTC]]) { const T = (teamAgg[ab] ||= { g: 0, go: 0, punt: 0, fga: 0, pts: 0, act: 0, na: 0 }); T.g++; T.go += out.gtc[k + TC.GO] / N; T.punt += out.gtc[k + TC.PUNT] / N; T.fga += out.gtc[k + TC.FGA] / N; T.pts += out.gtc[k + TC.PTS] / N; const sc = ab === g.home ? ev.homeScore : ev.awayScore; if (sc != null) { T.act += sc; T.na++; } }
-      gameRows.push({ w, home: g.home, away: g.away, pHome, dist, hR: [qs(H, 0.1), qs(H, 0.9)], aR: [qs(A, 0.1), qs(A, 0.9)], homeScore: ev.homeScore ?? null, awayScore: ev.awayScore ?? null, simTotal: hs + as, simSpread: as - hs, total: ev.total, spread: ev.spread, actTotal: ev.homeScore != null ? ev.homeScore + ev.awayScore : null, actSpread: ev.homeScore != null ? ev.awayScore - ev.homeScore : null });
+      gameRows.push({ w, home: g.home, away: g.away, pHome, hist: games.find((x) => x.id === g.id)?.hist || null, dist, hR: [qs(H, 0.1), qs(H, 0.9)], aR: [qs(A, 0.1), qs(A, 0.9)], homeScore: ev.homeScore ?? null, awayScore: ev.awayScore ?? null, simTotal: hs + as, simSpread: as - hs, total: ev.total, spread: ev.spread, actTotal: ev.homeScore != null ? ev.homeScore + ev.awayScore : null, actSpread: ev.homeScore != null ? ev.awayScore - ev.homeScore : null });
     });
   }
   console.log(`  week ${w}: ${games.length} games, ${market.props.length} prop lines, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
@@ -182,9 +194,12 @@ const phi = (z) => { const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2), y
 const wr = gameRows.filter((g) => g.homeScore != null && g.awayScore != null).map((g) => ({ ...g, y: g.homeScore > g.awayScore ? 1 : g.homeScore === g.awayScore ? 0.5 : 0, pLine: g.spread != null ? phi(-g.spread / 13.5) : null }));
 const brier = (a, f) => mean(a.map((g) => (f(g) - g.y) ** 2));
 const logloss = (a, f) => mean(a.map((g) => { const p = Math.min(0.99, Math.max(0.01, f(g))); return -(g.y * Math.log(p) + (1 - g.y) * Math.log(1 - p)); }));
-const wl = wr.filter((g) => g.pLine != null), homeRate = mean(wr.map((g) => g.y));
+const wl = wr.filter((g) => g.pLine != null), homeRate = mean(wr.map((g) => g.y)), wh = wr.filter((g) => g.hist);
+const maeOf = (a, f) => mean(a.flatMap((g) => { const [h, x] = f(g); return [Math.abs(g.homeScore - h), Math.abs(g.awayScore - x)]; }));
 const winners = wr.length ? {
   n: wr.length, brier: r3(brier(wr, (g) => g.pHome)), logLoss: r3(logloss(wr, (g) => g.pHome)), coinFlip: 0.25, homeRate: r3(homeRate), brierHomeRate: r3(brier(wr, () => homeRate)),
+  wHist: WH, wLine: WL, wHistAlone: WHA, nHist: wh.length, brierHist: wh.length ? r3(brier(wh, (g) => phi((g.hist[0] - g.hist[1]) / 13.5))) : null,
+  scoreMae: r3(maeOf(wr, (g) => [g.dist.h[0], g.dist.a[0]])), scoreMaeLine: wl.length ? r3(maeOf(wl, (g) => [g.total / 2 - g.spread / 2, g.total / 2 + g.spread / 2])) : null, scoreMaeHist: wh.length ? r3(maeOf(wh, (g) => g.hist)) : null,
   nLine: wl.length, brierSimLined: r3(brier(wl, (g) => g.pHome)), brierLine: r3(brier(wl, (g) => g.pLine)), logLossLine: r3(logloss(wl, (g) => g.pLine)),
   pickedWinner: r3(mean(wr.filter((g) => g.y !== 0.5 && g.pHome !== 0.5).map((g) => ((g.pHome > 0.5) === (g.y === 1) ? 1 : 0)))),
   reliability: [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]].map(([lo, hi]) => { const a = wr.filter((g) => g.pHome >= lo && g.pHome < hi); return { lo, hi: Math.min(1, hi), n: a.length, sim: r3(mean(a.map((g) => g.pHome))), actual: r3(mean(a.map((g) => g.y))) }; }),
@@ -210,7 +225,7 @@ const perTeamGame = Object.fromEntries(Object.entries(rates).filter(([k]) => k !
 const realTeams = Object.values(parseByTeam(await cached(tendencyUrl(SEASON), { fresh: true }) || {})), rg = realTeams.reduce((a, t) => a + t.games, 0);
 const perTeamGameReal = rg ? { GO: r3(realTeams.reduce((a, t) => a + t.go, 0) / rg), PUNT: r3(realTeams.reduce((a, t) => a + t.punt, 0) / rg), FGA: r3(realTeams.reduce((a, t) => a + t.fga, 0) / rg) } : null;
 const result = {
-  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY,
+  winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, wHist: WH, wLine: WL,
   season: SEASON, from: FROM, to: TO, trials: TRIALS, k: K, at: new Date().toISOString(),
   players, props: { ...props, markets: props.markets.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? r3(v) : v]))), brier: r3(props.brier), leanRight: r3(props.leanRight), pOver: r3(props.pOver), near: r3(props.near) },
   games: gamesOut, availability: { n: avail.n, didNotPlay: r3(avail.dnp / Math.max(1, avail.n)), simulated: r3(avail.simSit / Math.max(1, avail.n)) },
@@ -234,6 +249,7 @@ console.log(`yardage/volume props: n=${props.n}, played ${props.played}, sim P(o
 console.log('reliability:', props.reliability.map((b) => `[${b.lo}-${b.hi}) n=${b.n} sim ${b.sim} actual ${b.actual}`).join(' | '));
 if (gamesOut) console.log(`\n== Games == n=${gamesOut.n}  avg total: sim ${gamesOut.simTotal} line ${gamesOut.lineTotal} actual ${gamesOut.actTotal} | total error vs actual: sim ${gamesOut.maeSimActual} line ${gamesOut.maeLineActual} | sim vs line ${gamesOut.maeSimLine} (corr ${gamesOut.corrTotal}) | spread error vs actual: sim ${gamesOut.spreadSimActual} line ${gamesOut.spreadLineActual} | winner: sim ${gamesOut.favSim} line ${gamesOut.favLine}`);
 if (winners) {
+  console.log(`blend hist ${WH} line ${WL}: Brier ${brier(wr, (g) => g.pHome).toFixed(4)} logloss ${logloss(wr, (g) => g.pHome).toFixed(4)} | team score MAE sim ${winners.scoreMae} line ${winners.scoreMaeLine} history ${winners.scoreMaeHist} | Brier history alone ${winners.brierHist} line ${winners.brierLine}`);
   console.log(`\n== Winners == n=${winners.n}  Brier: sim ${winners.brier} | coin flip 0.250 | always the home rate (${winners.homeRate}) ${winners.brierHomeRate} | games with a line (n=${winners.nLine}): sim ${winners.brierSimLined} vs betting line ${winners.brierLine} | log loss sim ${winners.logLoss} line ${winners.logLossLine} | sim favourite won ${(winners.pickedWinner * 100).toFixed(1)}%`);
   console.log('reliability (sim home-win chance -> how often home won):', winners.reliability.map((b) => `[${b.lo}-${b.hi}) n=${b.n} sim ${b.sim} actual ${b.actual}`).join(' | '));
   console.log(`real team scores inside the simulated 10th-90th percentile range: ${(winners.scoreIn80 * 100).toFixed(1)}% (below ${(winners.scoreBelow10 * 100).toFixed(1)}%, above ${(winners.scoreAbove90 * 100).toFixed(1)}%)`);

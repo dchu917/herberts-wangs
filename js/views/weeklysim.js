@@ -6,6 +6,7 @@ import { probBar } from '../charts.js';
 import { CONFIG } from '../config.js';
 import { mean, summarize, share, corr } from '../weeksim.js';
 import { openField } from './field.js';
+import { W_HIST, W_LINE, W_HIST_ALONE } from '../gamepriors.js';
 import * as P from '../pbp.js';
 import { typicalCv, SPREAD_K, AVAIL } from '../volatility.js';
 import { MEDIAN_MARKETS } from '../props.js';
@@ -297,17 +298,18 @@ function tunedBlock(res) {
   </div>`;
 }
 
-// Game totals and spreads next to the betting lines. A check only: nothing is tuned to these.
+// Game totals and spreads next to the betting lines and the teams' own scoring history. Each team's
+// scoring is pulled part of the way toward both (js/gamepriors.js).
 function linesBlock(res) {
   const lf = res.lineFit;
   const lined = res.W.games.map((G, gi) => ({ G, gi, l: res.gameLines[gi] })).filter((x) => x.l);
   if (!lined.length) return '<div class="card"><div class="card-head"><h2>Game totals against the over/under</h2></div><p class="muted">No betting lines are posted for these games yet.</p></div>';
   const vals = lined.flatMap((x) => [x.l.total, x.l.simTotal, ...(x.l.actualTotal != null ? [x.l.actualTotal] : [])]);
   const tLo = Math.floor(Math.min(...vals) / 5) * 5 - 2, tHi = Math.ceil(Math.max(...vals) / 5) * 5 + 2, hasAct = lined.some((x) => x.l.actualTotal != null);
-  return `<div class="card"><div class="card-head"><h2>Game totals against the over/under</h2><span class="muted">${KEY}over/under${hasAct ? ' <i class="ac"></i>final score' : ''}</span></span></div>
-    <div class="table-wrap"><table class="data ws-cal"><thead><tr><th>Game</th><th class="ws-gcol">Total points, ${tLo}–${tHi}</th><th class="num">Over/under</th><th class="num">Simulation</th>${hasAct ? '<th class="num">Final</th>' : ''}<th class="num" title="Sportsbook spread for the home team">Spread</th><th class="num">Sim spread</th>${hasAct ? '<th class="num">Final result</th>' : ''}</tr></thead><tbody>
-    ${lined.map(({ G, l }) => `<tr><td><b>${esc(G.away)}</b> <span class="muted">at</span> <b>${esc(G.home)}</b></td><td class="ws-gcol">${dumbbell(tLo, tHi, l.total, l.simTotal, { actual: l.actualTotal, tip: `Over/under ${l.total} · simulation ${fmt1(l.simTotal)}${l.actualTotal != null ? ` · final ${l.actualTotal}` : ''}` })}</td><td class="num muted">${l.total}</td><td class="num"><b>${fmt1(l.simTotal)}</b></td>${hasAct ? `<td class="num">${l.actualTotal ?? '–'}</td>` : ''}<td class="num muted">${G.home} ${signed(l.spread, 1)}</td><td class="num">${G.home} ${signed(l.simSpread, 1)}</td>${hasAct ? `<td class="num">${l.actualSpread == null ? '–' : l.actualSpread === 0 ? 'Tie' : `${l.actualSpread < 0 ? G.home : G.away} by ${Math.abs(l.actualSpread)}`}</td>` : ''}</tr>`).join('')}</tbody></table></div>
-    <p class="foot muted">Nothing is tuned to these lines. Across ${lf.n} games the simulation averages ${fmt1(lf.sim)} total points against an average over/under of ${fmt1(lf.vegas)}; a typical game differs by ${lf.gap.toFixed(1)} points on the total and ${lf.spreadGap.toFixed(1)} on the spread, and the simulation has the same favourite in ${pct(lf.sameFav)} of games. Lines: ${esc(lf.src)}.</p></div>`;
+  return `<div class="card"><div class="card-head"><h2>Scoring level: betting lines and team history</h2><span class="muted">${KEY}over/under${hasAct ? ' <i class="ac"></i>final score' : ''}</span></span></div>
+    <div class="table-wrap"><table class="data ws-cal"><thead><tr><th>Game</th><th class="ws-gcol">Total points, ${tLo}–${tHi}</th><th class="num">Over/under</th><th class="num" title="Total the two teams' own scoring records point to: points scored and allowed this season and last, adjusted for opponents">Team history</th><th class="num">Simulation</th>${hasAct ? '<th class="num">Final</th>' : ''}<th class="num" title="Sportsbook spread for the home team">Spread</th><th class="num">Sim spread</th>${hasAct ? '<th class="num">Final result</th>' : ''}</tr></thead><tbody>
+    ${lined.map(({ G, l }) => `<tr><td><b>${esc(G.away)}</b> <span class="muted">at</span> <b>${esc(G.home)}</b></td><td class="ws-gcol">${dumbbell(tLo, tHi, l.total, l.simTotal, { actual: l.actualTotal, tip: `Over/under ${l.total} · simulation ${fmt1(l.simTotal)}${l.actualTotal != null ? ` · final ${l.actualTotal}` : ''}` })}</td><td class="num muted">${l.total}</td><td class="num muted">${l.histTotal != null ? fmt1(l.histTotal) : '–'}</td><td class="num"><b>${fmt1(l.simTotal)}</b></td>${hasAct ? `<td class="num">${l.actualTotal ?? '–'}</td>` : ''}<td class="num muted">${G.home} ${signed(l.spread, 1)}</td><td class="num">${G.home} ${signed(l.simSpread, 1)}</td>${hasAct ? `<td class="num">${l.actualSpread == null ? '–' : l.actualSpread === 0 ? 'Tie' : `${l.actualSpread < 0 ? G.home : G.away} by ${Math.abs(l.actualSpread)}`}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+    <p class="foot muted">Each team's scoring starts from the week's projections and is pulled ${pct(W_LINE)} of the way toward the betting line and ${pct(W_HIST)} toward its own scoring record (${pct(W_HIST_ALONE)} toward the record when no line is posted), so the two columns are no longer independent. Across ${lf.n} games the simulation averages ${fmt1(lf.sim)} total points against an average over/under of ${fmt1(lf.vegas)}; a typical game differs by ${lf.gap.toFixed(1)} points on the total and ${lf.spreadGap.toFixed(1)} on the spread, and the simulation has the same favourite in ${pct(lf.sameFav)} of games. Lines: ${esc(lf.src)}.</p></div>`;
 }
 
 // Scatter with an "exact match" diagonal.
@@ -398,7 +400,7 @@ function backtestBlock(bt) {
     </div>
     ${wn ? `<div class="grid-2">
       <div><h3 class="ws-sub">Who won, against the simulated chance</h3>${reliabilitySvg(wn.reliability)}
-        <p class="foot muted">Each game's simulated home-win chance against who actually won. The Brier score is the average squared miss: 0 is perfect, 0.250 is a coin flip, and the betting line scored ${wn.brierLine.toFixed(3)} on the same ${wn.nLine} games. The simulation's favourite won ${pct(wn.pickedWinner, 1)} of the time, and ${pct(wn.scoreIn80, 1)} of real team scores landed inside the simulated 10th–90th percentile range (80% is perfect).${bt.spread ? ` Width check, where 1.00 means the simulated spread is as wide as real results and lower means too wide: team scores ${bt.spread.zScore.toFixed(2)}, winning margins ${bt.spread.zMargin.toFixed(2)}, game totals ${bt.spread.zTotal.toFixed(2)}.` : ''}</p></div>
+        <p class="foot muted">Each game's simulated home-win chance against who actually won. The Brier score is the average squared miss: 0 is perfect, 0.250 is a coin flip, and the betting line scored ${wn.brierLine.toFixed(3)} on the same ${wn.nLine} games${wn.brierHist != null ? `, the teams' scoring records alone ${wn.brierHist.toFixed(3)}` : ''}. The simulation now leans on both, so it should land near the line. The simulation's favourite won ${pct(wn.pickedWinner, 1)} of the time, and ${pct(wn.scoreIn80, 1)} of real team scores landed inside the simulated 10th–90th percentile range (80% is perfect).${bt.spread ? ` Width check, where 1.00 means the simulated spread is as wide as real results and lower means too wide: team scores ${bt.spread.zScore.toFixed(2)}, winning margins ${bt.spread.zMargin.toFixed(2)}, game totals ${bt.spread.zTotal.toFixed(2)}.` : ''}</p></div>
       ${ptg ? `<div><h3 class="ws-sub">Decisions per team per game</h3><div class="table-wrap"><table class="data"><thead><tr><th>Decision</th><th class="num">Simulated</th><th class="num">Real ${esc(String(bt.season))}</th><th></th></tr></thead><tbody>
         ${callRow('Fourth-down tries', 'GO', 'each team has its own rate')}${callRow('Punts', 'PUNT')}${callRow('Field-goal tries', 'FGA', 'on any down when a half is about to end')}
         ${callRow('Kneel-downs', 'KNEEL', 'to run out a half or a lead')}${callRow('Spikes', 'SPIKE', 'out of timeouts, clock running')}${callRow('Timeouts by the offense', 'TMO', 'in the two-minute drill')}</tbody></table></div>
@@ -437,7 +439,7 @@ function renderResult(res, ctx, out) {
       <div class="tile"><div class="tile-k">Simulations</div><div class="tile-v">${res.N.toLocaleString()}</div><div class="tile-s">${res.W.games.length} NFL games · ${Math.round(snaps).toLocaleString()} snaps played${res.cached ? ' · saved run' : ` · ${(res.ms / 1000).toFixed(1)}s`}</div></div>
       ${myWin != null ? `<div class="tile"><div class="tile-k">${esc(mine.t.name)}</div><div class="tile-v">${pct(myWin)} to win</div><div class="tile-s">vs ${esc(opp.t.name)} · ${fmt1(mine.mean)} – ${fmt1(opp.mean)}${S.medianGame ? ` · beat median ${pct(mine.pMed)}` : ''}</div></div>` : ''}
       ${hasGames ? `<div class="tile"><div class="tile-k">Match to Sleeper</div><div class="tile-v">±${res.mae.toFixed(2)} pts</div><div class="tile-s">average gap per player between the sim and Sleeper's projection</div></div>` : ''}
-      ${lf ? `<div class="tile"><div class="tile-k">Check: game over/unders</div><div class="tile-v">±${lf.gap.toFixed(1)} pts</div><div class="tile-s">sim averages ${fmt1(lf.sim)} total points per game · lines average ${fmt1(lf.vegas)} · not tuned to them</div></div>` : ''}
+      ${lf ? `<div class="tile"><div class="tile-k">Game over/unders</div><div class="tile-v">±${lf.gap.toFixed(1)} pts</div><div class="tile-s">sim averages ${fmt1(lf.sim)} total points per game · lines average ${fmt1(lf.vegas)} · the simulation leans on them</div></div>` : ''}
       ${pf ? `<div class="tile"><div class="tile-k">Check: player props</div><div class="tile-v">${pct(pf.near)} agree</div><div class="tile-s">of ${pf.n} yardage and volume lines have the sim's over between 40% and 60%</div></div>` : ''}
     </div>
     ${note}
@@ -459,8 +461,8 @@ function renderResult(res, ctx, out) {
       <div id="ws-players">${players.html}</div></div>
     <h2 class="ws-h">What it is tuned to</h2>
     ${tunedBlock(res)}
-    <h2 class="ws-h">What it is checked against <span class="muted">(never tuned to)</span></h2>
     ${linesBlock(res)}
+    <h2 class="ws-h">What it is checked against <span class="muted">(never tuned to)</span></h2>
     ${propsBlock(res)}
     <div id="ws-bt"></div>` : ''}
     <div class="card prose"><div class="card-head"><h2>What the simulation does</h2></div><ul>
@@ -471,7 +473,7 @@ function renderResult(res, ctx, out) {
       <li><b>How wide each player's range is.</b> Most of it comes out of the game itself: few touches, touchdown dependence and deep targets all make a player swing more. Four seasons of game logs show a player's own boom-or-bust record barely repeats from one year to the next, so it gets almost no weight; traits that do repeat a little (touchdown share, yards per touch, uneven workload, catch rate) nudge the range by up to about 8%. One overall scale is set so that real scores land inside the 80% range 80% of the time.</li>
       <li><b>Weather.</b> Outdoor games draw wind, temperature and rain from the forecast (or the stadium's seasonal normal when there is no forecast). Wind and rain cut passing and kicking and tilt play calling to the run. Indoor games are unaffected.</li>
       <li><b>Tuned to Sleeper's projections only.</b> Each game is first played a few thousand times to tune pace, run/pass mix, each player's share, yards per touch and touchdowns until averages match Sleeper's projections.</li>
-      <li><b>Betting lines are the exam, not the textbook.</b> Game over/unders, spreads and player prop lines are never used to tune anything. They, and the real results of every finished week, are what the simulation is graded against above.</li>
+      <li><b>Game lines and team history set the scoring level.</b> Each team's scoring starts from the week's projections, then moves ${pct(W_LINE)} of the way toward the game's betting line and ${pct(W_HIST)} toward the team's own scoring record (points scored and allowed this season and last, adjusted for opponents, recent games counting most). A game with no line yet moves ${pct(W_HIST_ALONE)} toward the record. Player prop lines are still never used: they, and the real results of every finished week, are what the simulation is graded against above.</li>
       <li><b>Used everywhere.</b> The win odds on Standings and Matchups and the playoff odds are computed from these same simulated games.</li>
       <li><b>Not modelled.</b> Penalties and kickoff-return touchdowns. Injuries are drawn fresh for each week, so a player hurt in one simulated week is not carried as hurt into the next.</li></ul></div>`;
   if (!hasGames) return;

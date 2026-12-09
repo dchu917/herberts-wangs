@@ -176,7 +176,8 @@ function buildTeam(abbr, rows) {
 
 /**
  * Build the week's games.
- * games: [{id, home, away, date, vegas?: [homePts, awayPts]}]
+ * games: [{id, home, away, date, vegas?: [homePts, awayPts], vegasW?}] (vegas: the outside scoring target,
+ *   a blend of the team's own history and the betting line; vegasW: how far to move toward it)
  * rows: [{pid, pos, name, team, s: projected stats, vol?: how swingy the player
  *        has been relative to similar players (1 = typical), cvT?: the spread his
  *        fantasy score should have (sd / mean), out?: chance he is inactive}]
@@ -198,7 +199,7 @@ export function buildWeek(games, rows, scoring = {}, tend = {}) {
     const home = buildTeam(g.home, byTeam[g.home] || []), away = buildTeam(g.away, byTeam[g.away] || []);
     home.goX = clamp(tend?.[g.home]?.go || 1, 0.4, 2.2); away.goX = clamp(tend?.[g.away]?.go || 1, 0.4, 2.2);
     const G = { id: g.id, home: g.home, away: g.away, date: g.date, teams: [home, away], tempo: 1, np: home.P.length + away.P.length, off: [0, home.P.length], calibrated: false,
-      coef, vegas: g.vegas || null, vegasFit: null,
+      coef, vegas: g.vegas || null, vegasW: g.vegasW ?? null, vegasFit: null,
       // 0: players can leave a game early (used while tuning); 1: nobody gets hurt; 2: also pre-game inactives
       injMode: 0 };
     for (const T of [home, away]) {
@@ -603,9 +604,10 @@ export function pilotPts(G, n, seed, wxPrior = null) {
  *    position and scoring range show) is widened or narrowed until his simulated
  *    spread matches it, with the average held where it was. row.vol (a multiple of
  *    the engine's own spread) is the older, relative way to ask for the same thing.
- * 3. Scoring level (off by default; betting lines are a check, not a target): with
- *    vegasW > 0 and G.vegas = implied points for [home, away], each team's touchdowns
- *    move `vegasW` of the way from what the projections imply toward the line.
+ * 3. Scoring level: with G.vegas = outside points for [home, away] (js/gamepriors.js: the teams'
+ *    own scoring history mixed with the betting line) and a weight (G.vegasW, else the vegasW
+ *    option), each team's touchdowns move that share of the way from what the projections imply
+ *    toward the outside number.
  */
 export function calibrateGame(G, { iters = 6, n = 350, seed = 7, wx = null, vegasW = 0 } = {}) {
   const pw = (ratio, e, lo = 0.5, hi = 2) => clamp(Math.pow(clamp(ratio, 0.05, 20), e), lo, hi);
@@ -701,10 +703,11 @@ export function calibrateGame(G, { iters = 6, n = 350, seed = 7, wx = null, vega
   }
 
   // ---- stage 3: scoring level against the betting line
-  if (G.vegas && vegasW > 0) {
+  const vw = G.vegasW ?? vegasW;
+  if (G.vegas && vw > 0) {
     let now = pilotPts(G, 400, seed + 6001, wx).pts;
     const natural = now.slice();
-    const target = [0, 1].map((ti) => (G.vegas[ti] > 0 ? natural[ti] * Math.pow(G.vegas[ti] / Math.max(natural[ti], 3), vegasW) : natural[ti]));
+    const target = [0, 1].map((ti) => (G.vegas[ti] > 0 ? natural[ti] * Math.pow(G.vegas[ti] / Math.max(natural[ti], 3), vw) : natural[ti]));
     for (let round = 0; round < 2; round++) {
       G.teams.forEach((t, ti) => {
         const g = clamp(Math.pow(target[ti] / Math.max(now[ti], 3), round ? 1.15 : 1.3), 0.75, 1.35);
