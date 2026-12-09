@@ -394,6 +394,24 @@ function vsSleeperBlock(vs) {
         <p class="foot muted">Sleeper's average miss minus the simulation's, players projected for 5+ points. Bars above zero are weeks the simulation was closer: ${wins} of ${vs.weeks.length}${losses ? `, with Sleeper closer in ${losses}` : ''}. One week is about ${Math.round(st.n / vs.weeks.length)} player-games, so single weeks are noisy.</p></div>
     </div>`;
 }
+// Fantasy lineups that were really started, and how often booms and busts happened against how often they were simulated.
+function fantasyBlock(bt) {
+  const f = bt.fantasy, t = bt.tails;
+  if (!f?.joint && !t) return '';
+  const j = f?.joint, m = f?.matchups, k = bt.corr;
+  const row = (label, v, ref, note = '') => `<tr><td>${label}</td><td class="num"><b>${v}</b></td><td class="num">${ref}</td><td class="muted small">${note}</td></tr>`;
+  const left = j ? `<div><h3 class="ws-sub">The league's real lineups, added up simulation by simulation</h3><div class="table-wrap"><table class="data"><thead><tr><th>Measure</th><th class="num">Simulation</th><th class="num">Target</th><th></th></tr></thead><tbody>
+        ${row('Team total inside the 80% range', pct(j.in80, 1), '80%', `${f.teams} lineups`)}${row('Team total inside the 50% range', pct(j.in50, 1), '50%')}
+        ${row('Typical miss, in simulated spreads', j.z.toFixed(2), '1.00', 'below 1 means the ranges are too wide')}${row('Average miss on a team total', `${fmt1(j.miss)} pts`, `${fmt1(f.sleeperMiss)} pts`, "target: adding up Sleeper's projections")}
+        ${m ? `${row('Matchup winner · Brier score', m.brier.toFixed(3), '0.250', `coin flip · ${m.n} matchups · lower is better`)}${row('Favourite won', pct(m.picked), pct(m.pickedSleeper), "target: Sleeper's favourite")}${row('Margin miss, in simulated spreads', m.zMargin.toFixed(2), '1.00')}` : ''}
+        ${k ? row('Player links, gap to real games', k.rms.toFixed(3), '0', 'average distance between simulated and real correlations') : ''}</tbody></table></div>
+        <p class="foot muted">Each fantasy team's real starters are summed inside every simulation, so players in the same NFL game rise and fall together, and the total is compared with what the lineup really scored. Shuffling the players apart changes these numbers very little${f.ind ? ` (80% range: ${pct(f.ind.in80, 1)})` : ''}: lineups rarely stack enough for the links to matter much.</p></div>` : '';
+  const tr = (label, x) => (x ? `<tr><td>${label}</td>${['bust', 'boom', 'big', 'zero'].map((q) => `<td class="num"><b>${pct(x[q].sim, 1)}</b> <span class="muted">/ ${pct(x[q].real, 1)}</span></td>`).join('')}</tr>` : '');
+  const right = t ? `<div><h3 class="ws-sub">Booms and busts: simulated against real</h3><div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th class="num" title="35% of the projection or less">Bust</th><th class="num" title="Double the projection or more">Boom</th><th class="num" title="25 fantasy points or more">25+ pts</th><th class="num" title="1 point or less">≤1 pt</th></tr></thead><tbody>
+        ${tr('Everyone', t.all)}${['QB', 'RB', 'WR', 'TE'].map((q) => tr(posBadge(q), t.pos[q])).join('')}</tbody></table></div>
+        <p class="foot muted">Each cell is simulated / real: how often the simulation said it would happen against how often it did, for the ${t.all.n.toLocaleString()} player-games projected for 5+ points. A bust is 35% of the projection or less and a boom is double it or more. Real scores landed above the simulated 98th percentile ${pct(t.far.above98, 1)} of the time (2% is right).</p></div>` : '';
+  return `<div class="grid-2">${left}${right}</div>`;
+}
 function reliabilitySvg(bins, { W = 300, H = 150 } = {}) {
   const m = { l: 34, r: 10, t: 10, b: 34 }, lo = 0.15, hi = 0.85, X = (v) => m.l + ((v - lo) / (hi - lo)) * (W - m.l - m.r), Y = (v) => H - m.b - ((v - lo) / (hi - lo)) * (H - m.t - m.b);
   const pts = bins.filter((b) => b.n >= 20 && b.sim != null);
@@ -418,6 +436,7 @@ function backtestBlock(bt) {
       ${g ? `<div class="tile"><div class="tile-k">Game totals</div><div class="tile-v">${signed(g.simTotal - g.lineTotal, 1)} pts</div><div class="tile-s">sim ${fmt1(g.simTotal)} · lines ${fmt1(g.lineTotal)} · actual ${fmt1(g.actTotal)} over ${g.n} games</div></div>` : ''}
     </div>
     ${vsSleeperBlock(bt.vsSleeper)}
+    ${fantasyBlock(bt)}
     <div class="grid-2">
       <div><h3 class="ws-sub">Where real scores landed in the simulated range</h3>${barsSvg(P0.pitHist, { ref: 0.1, labels: tens })}
         <p class="foot muted">If the ranges are the right width, real scores land in each tenth of the simulations equally often. Too many in the outer bars would mean the ranges are too narrow.</p></div>

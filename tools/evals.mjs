@@ -17,7 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { runSim, MARKETS, marketDist } from '../js/simcore.js';
-import { TC, NTC } from '../js/pbp.js';
+import { TC, NTC, PARAMS as ENGINE_PARAMS } from '../js/pbp.js';
 import { tendencyUrl, parseByTeam, goTendencies } from '../js/tendencies.js';
 import { buildEquity, applyEquity, EQUITY_W } from '../js/equity.js';
 import { buildVolModel, targetCv, spreadMult, outProb, SPREAD_K } from '../js/volatility.js';
@@ -83,6 +83,8 @@ const EQUITY = Number(arg('equity', EQUITY_W));
 const PROPW = Number(arg('props', PROP_W));
 // --minproj: only players Sleeper projects for at least this many points are scored (default 5). --dumprecs file: every scored player-week.
 const MINPROJ = Number(arg('minproj', 5));
+// --params sigGame=0.05,sigPassEff=0.09: try other engine settings without editing js/pbp.js
+for (const kv of String(arg('params', '')).split(',').filter(Boolean)) { const [k, v] = kv.split('='); if (!(k in ENGINE_PARAMS)) throw new Error(`unknown engine setting ${k}`); ENGINE_PARAMS[k] = Number(v); }
 // Sleeper's projection against the simulation as a single-number prediction: every player Sleeper projected for at least this
 const VS_MIN = 0.5, vsRecs = [];
 // --hist / --line: how far each team's scoring moves from what the projections imply toward its own
@@ -96,6 +98,13 @@ const EQMODEL = arg('eqmodel', 'ctx'), EQDECAY = arg('eqdecay', null);
 const equityFor = (w) => buildEquity(Array.from({ length: w - 1 }, (_, i) => stats[`${SEASON}:${i + 1}`] || []), Array.from({ length: 18 }, (_, i) => stats[`${Number(SEASON) - 1}:${i + 1}`] || []), { model: EQMODEL, ...(EQDECAY ? { decay: Number(EQDECAY) } : {}) });
 const prevTeams = TEND === 'none' ? null : await cached(tendencyUrl(Number(SEASON) - 1));
 const tend = prevTeams ? goTendencies(null, parseByTeam(prevTeams), { prevW: 1, level: false }) : {};
+// the league as it was in this season (walk back through previous_league_id), for real fantasy matchups
+let seasonLeague = league;
+while (seasonLeague && String(seasonLeague.season) !== SEASON && seasonLeague.previous_league_id) seasonLeague = await cached(`${SLEEPER}/v1/league/${seasonLeague.previous_league_id}`);
+if (seasonLeague && String(seasonLeague.season) !== SEASON) seasonLeague = null;
+const corrTargets = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'model', 'corr_targets.json'), 'utf8')); } catch { return null; } })();
+const SLOTS = ['QB1', 'RB1', 'RB2', 'WR1', 'WR2', 'WR3', 'TE1'];
+const ftRows = [], fmRows = [], corrAgg = {};
 const recs = Object.fromEntries(VARIANTS.map((v) => [v, []])), propRows = [], gameRows = [], avail = { n: 0, dnp: 0, simSit: 0 };
 const teamAgg = {};
 const rates = { n: 0, GO: 0, PUNT: 0, FGA: 0, KNEEL: 0, SPIKE: 0, TMO: 0, PLAYS: 0 };
@@ -114,6 +123,7 @@ for (let w = FROM; w <= TO; w++) {
   const espnToPid = matchAthletes(market.athletes, sleeperPlayers);
   const eqW = EQUITY ? equityFor(w) : null;
   const propLines = PROPW ? linesByPlayer(market.props, espnToPid) : null;
+  const sleeperSt = new Map((proj || []).map((r) => [r.player_id, r.stats || {}])); // Sleeper's projected stat lines, for the over/under comparison
   const sleeperPts = new Map((proj || []).map((r) => [r.player_id, scorePts(r.stats)])); // Sleeper's own number, whatever the shares do
   for (const variant of VARIANTS) {
     const rows = (proj || []).filter((r) => r.team && POS.has(r.player?.position)).map((r) => {
@@ -134,18 +144,55 @@ for (let w = FROM; w <= TO; w++) {
       v.sort((x, y) => x - y);
       const act = scorePts(a), q = (f) => v[Math.min(v.length - 1, Math.floor(f * (v.length - 1)))];
       let below = 0; while (below < v.length && v[below] < act) below++;
+      let same = 0; while (below + same < v.length && v[below + same] === act) same++; // ties (mostly zeros) count half
+      const share = (f) => { let c = 0; for (const x of v) if (f(x)) c++; return c / v.length; };
       const m = mean(v), sdv = Math.sqrt(mean(v.map((x) => (x - m) ** 2)));
       if (variant === MAIN && sp >= VS_MIN) vsRecs.push({ w, pos: p.pos, proj: sp, act, m, med: q(0.5) });
-      if (scored) recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, team: p.team, hasProp: !!propLines?.get(p.pid), proj: sp, act, pit: below / v.length, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
+      if (scored) recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, team: p.team, hasProp: !!propLines?.get(p.pid), proj: sp, act, pit: (below + same / 2) / v.length,
+        tail: { zero: [share((x) => x <= 1), act <= 1 ? 1 : 0], bust: [share((x) => x <= 0.35 * sp), act <= 0.35 * sp ? 1 : 0], boom: [share((x) => x >= 2 * sp), act >= 2 * sp ? 1 : 0], big: [share((x) => x >= 25), act >= 25 ? 1 : 0] }, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
     });
     if (variant !== MAIN) continue;
     const idxOf = new Map(); out.players.forEach((p, i) => { if (p.pid) idxOf.set(p.pid, i); });
+    // ---- fantasy teams: the lineups that were really started, summed simulation by simulation.
+    // "ind" is the same sum with every player's simulations shuffled apart, so players no longer move together.
+    const mus = seasonLeague ? await cached(`${SLEEPER}/v1/league/${seasonLeague.league_id}/matchups/${w}`) : null;
+    if (mus?.length) {
+      const teams = [];
+      for (const m of mus) {
+        const ix = (m.starters || []).map((pid) => idxOf.get(pid)).filter((i) => i != null && actual.has(out.players[i].pid));
+        if (ix.length < 6) continue;
+        const tot = new Float64Array(N), ind = new Float64Array(N);
+        ix.forEach((i, k) => { const sh = (k * 137) % N; for (let t = 0; t < N; t++) { tot[t] += out.pts[i * N + t]; ind[t] += out.pts[i * N + ((t + sh) % N)]; } });
+        const act = ix.reduce((a, i) => a + scorePts(actual.get(out.players[i].pid)), 0), sl = ix.reduce((a, i) => a + (sleeperPts.get(out.players[i].pid) ?? 0), 0);
+        teams.push({ rid: m.roster_id, mid: m.matchup_id, tot, ind, act, sl, n: ix.length, of: (m.starters || []).filter((x) => x && x !== '0').length, pts: m.points });
+      }
+      const dist = (a, act) => { const v = Float64Array.from(a).sort(), q = (f) => v[Math.min(N - 1, Math.floor(f * (N - 1)))], m = mean([...v]), sd = Math.sqrt(mean([...v].map((x) => (x - m) ** 2))); let b = 0; while (b < N && v[b] < act) b++; return { m, sd, pit: b / N, in80: act >= q(0.1) && act <= q(0.9) ? 1 : 0, in50: act >= q(0.25) && act <= q(0.75) ? 1 : 0, lo: act < q(0.1) ? 1 : 0, hi: act > q(0.9) ? 1 : 0 }; };
+      for (const T of teams) ftRows.push({ w, act: T.act, sl: T.sl, n: T.n, of: T.of, pts: T.pts, joint: dist(T.tot, T.act), ind: dist(T.ind, T.act) });
+      const byM = {}; for (const T of teams) if (T.mid != null) (byM[T.mid] ||= []).push(T);
+      for (const pr of Object.values(byM)) {
+        if (pr.length !== 2 || pr[0].act === pr[1].act) continue;
+        const [A, B] = pr, win = (x, y) => { let c = 0; for (let t = 0; t < N; t++) c += x[t] > y[t] ? 1 : x[t] === y[t] ? 0.5 : 0; return c / N; };
+        const d = Float64Array.from({ length: N }, (_, t) => A.tot[t] - B.tot[t]), di = Float64Array.from({ length: N }, (_, t) => A.ind[t] - B.ind[t]);
+        const md = mean([...d]), sdd = Math.sqrt(mean([...d].map((x) => (x - md) ** 2))), mi = mean([...di]), sdi = Math.sqrt(mean([...di].map((x) => (x - mi) ** 2)));
+        fmRows.push({ w, p: win(A.tot, B.tot), pInd: win(A.ind, B.ind), y: A.act > B.act ? 1 : 0, z: (A.act - B.act - md) / sdd, zInd: (A.act - B.act - mi) / sdi, sdd, sdi, slDiff: A.sl - B.sl });
+      }
+    }
+    // ---- how players move together: simulated correlations by role, to set against real games (data/model/corr_targets.json)
+    for (const g of out.games) for (const [abbr, other] of [[g.home, g.away], [g.away, g.home]]) {
+      const top = (team) => { const ps = out.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === team && !p.generic && actual.has(p.pid)); const k = (pos, n) => ps.filter(({ p }) => p.pos === pos).sort((x, y) => y.p.projPts - x.p.projPts)[n]?.i; return { QB1: k('QB', 0), RB1: k('RB', 0), RB2: k('RB', 1), WR1: k('WR', 0), WR2: k('WR', 1), WR3: k('WR', 2), TE1: k('TE', 0) }; };
+      const mine = top(abbr), theirs = top(other);
+      const cor = (i, j) => { let si = 0, sj = 0, sij = 0, sii = 0, sjj = 0; for (let t = 0; t < N; t++) { const x = out.pts[i * N + t], y = out.pts[j * N + t]; si += x; sj += y; sij += x * y; sii += x * x; sjj += y * y; } const c = sij / N - (si / N) * (sj / N), v = (sii / N - (si / N) ** 2) * (sjj / N - (sj / N) ** 2); return v > 0 ? c / Math.sqrt(v) : null; };
+      for (const a of SLOTS) for (const b of SLOTS) {
+        if (mine[a] != null && mine[b] != null && a < b) { const c = cor(mine[a], mine[b]); if (c != null) { const o = (corrAgg[`same:${a}:${b}`] ||= { s: 0, n: 0 }); o.s += c; o.n++; } }
+        if (mine[a] != null && theirs[b] != null && abbr === g.home) { const c = cor(mine[a], theirs[b]); if (c != null) { const o = (corrAgg[`opp:${a}:${b}`] ||= { s: 0, n: 0 }); o.s += c; o.n++; } }
+      }
+    }
     for (const pr of market.props) {
       const pid = espnToPid.get(pr.espn), i = pid ? idxOf.get(pid) : null; if (i == null) continue;
       const d = marketDist(out.hist, out.nAct, i, pr.market), a = actual.get(pid); if (!d) continue;
       const mk = MARKETS.find((x) => x.key === pr.market);
-      const act = a ? mk.st.reduce((x, k) => x + (a[k] || 0), 0) : null;
-      propRows.push({ w, pid, name: out.players[i].name, pos: out.players[i].pos, market: pr.market, line: pr.line, pOver: d.over(pr.line), med: d.quantile(0.5), mean: d.mean(), actual: act,
+      const act = a ? mk.st.reduce((x, k) => x + (a[k] || 0), 0) : null, slSt = sleeperSt.get(pid);
+      propRows.push({ sl: slSt ? mk.st.reduce((x, k) => x + (slSt[k] || 0), 0) : null, w, pid, name: out.players[i].name, pos: out.players[i].pos, market: pr.market, line: pr.line, pOver: d.over(pr.line), med: d.quantile(0.5), mean: d.mean(), actual: act,
         in80: act == null ? null : act >= d.quantile(0.1) && act <= d.quantile(0.9) ? 1 : 0, in50: act == null ? null : act >= d.quantile(0.25) && act <= d.quantile(0.75) ? 1 : 0 });
     }
     out.games.forEach((g, gi) => {
@@ -184,11 +231,18 @@ function scorePlayers(rs) {
   };
 }
 const players = Object.fromEntries(VARIANTS.map((v) => [v, scorePlayers(recs[v])]));
+// ---- boom and bust rates: how often the simulation said it would happen against how often it did.
+// zero: 1 point or less. bust: 35% of the projection or less. boom: double the projection or more. big: 25+ points.
+const tailOf = (rs) => Object.fromEntries(['zero', 'bust', 'boom', 'big'].map((k) => [k, { sim: r3(mean(rs.map((r) => r.tail[k][0]))), real: r3(mean(rs.map((r) => r.tail[k][1]))) }]));
+const tails = recs[MAIN].length ? { all: { n: recs[MAIN].length, ...tailOf(recs[MAIN]) }, pos: Object.fromEntries(['QB', 'RB', 'WR', 'TE'].map((k) => [k, tailOf(recs[MAIN].filter((r) => r.pos === k))])),
+  far: { below2: r3(mean(recs[MAIN].map((r) => (r.pit < 0.02 ? 1 : 0)))), below5: r3(mean(recs[MAIN].map((r) => (r.pit < 0.05 ? 1 : 0)))), above95: r3(mean(recs[MAIN].map((r) => (r.pit > 0.95 ? 1 : 0)))), above98: r3(mean(recs[MAIN].map((r) => (r.pit > 0.98 ? 1 : 0)))) } } : null;
+if (tails) console.log(`tails (sim/real): ` + ['all', 'QB', 'RB', 'WR', 'TE'].map((k) => { const t = k === 'all' ? tails.all : tails.pos[k]; return `${k} zero ${t.zero.sim}/${t.zero.real} bust ${t.bust.sim}/${t.bust.real} boom ${t.boom.sim}/${t.boom.real} big ${t.big.sim}/${t.big.real}`; }).join(' | ') + ` | far tails: below 2% ${tails.far.below2} 5% ${tails.far.below5} above 95% ${tails.far.above95} 98% ${tails.far.above98}`);
 const mainKey = MAIN;
 const labels = Object.fromEntries(MARKETS.map((m) => [m.key, m.label]));
 if (arg('dumprecs', null)) fs.writeFileSync(arg('dumprecs'), JSON.stringify(recs[MAIN]));
 const props = summarizeProps(propRows, labels);
-if (arg('dumpprops', null)) fs.writeFileSync(arg('dumpprops'), JSON.stringify(propRows.map(({ w, pid, pos, market, line, med, mean: mn, actual }) => ({ w, pid, pos, market, line, med, mean: mn, actual }))));
+if (arg('dumpprops', null)) fs.writeFileSync(arg('dumpprops'), JSON.stringify(propRows.map(({ w, pid, pos, market, line, med, mean: mn, actual, pOver, sl }) => ({ w, pid, pos, market, line, med, mean: mn, actual, pOver, sl }))));
+if (arg('dumpgames', null)) fs.writeFileSync(arg('dumpgames'), JSON.stringify(gameRows.map((g) => ({ w: g.w, home: g.home, away: g.away, total: g.total, spread: g.spread, simTotal: g.simTotal, simSpread: g.simSpread, actTotal: g.actTotal, actSpread: g.actSpread, tot: g.dist?.tot, hist: g.hist }))));
 for (const m of props.markets) { const a = propRows.filter((r) => r.market === m.market && r.in80 != null); m.in80 = mean(a.map((r) => r.in80)); m.in50 = mean(a.map((r) => r.in50)); }
 const medRows = propRows.filter((r) => MEDIAN_MARKETS.includes(r.market) && r.actual != null && r.actual !== r.line);
 props.reliability = [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]].map(([lo, hi]) => { const a = medRows.filter((r) => r.pOver >= lo && r.pOver < hi); return { lo, hi: Math.min(1, hi), n: a.length, sim: r3(mean(a.map((r) => r.pOver))), actual: r3(mean(a.map((r) => (r.actual > r.line ? 1 : 0)))) }; });
@@ -231,6 +285,8 @@ const spread = wr.length ? {
   sdScoreSim: r3(mean(wr.flatMap((g) => [g.dist.h[1], g.dist.a[1]]))), sdMarginSim: r3(mean(wr.map((g) => g.dist.m[1]))),
   // how different teams are from each other: points per game, and the share of fourth downs they go for
   teamPtsSdSim: r3(sdOf(tA.map((T) => T.pts / T.g))), teamPtsSdReal: r3(sdOf(tA.map((T) => T.act / T.na))),
+  // real team averages carry luck from a short season that the simulated averages do not; this is what the simulated teams would show with the same luck added
+  teamPtsSdSimLuck: r3(Math.sqrt(sdOf(tA.map((T) => T.pts / T.g)) ** 2 + mean(wr.flatMap((g) => [g.dist.h[1] ** 2, g.dist.a[1] ** 2])) / mean(tA.map((T) => T.na)))),
   goShareSdSim: r3(sdOf(shareTeams.map(([, T]) => T.go / (T.go + T.punt + T.fga)))), goShareSdReal: r3(sdOf(shareTeams.map(([k]) => realShare[k]))),
 } : null;
 const perTeamGame = Object.fromEntries(Object.entries(rates).filter(([k]) => k !== 'n').map(([k, v]) => [k, r3(v / Math.max(1, rates.n))]));
@@ -253,8 +309,33 @@ const vsSleeper = vsRecs.length ? {
   weeks: [...new Set(vs5.map((r) => r.w))].sort((a, b) => a - b).map((w) => ({ w, ...vsGrp(vs5.filter((r) => r.w === w)) })),
 } : null;
 if (vsSleeper) console.log(`vs Sleeper (5+): miss sleeper ${vsSleeper.starters.sleeper} sim ${vsSleeper.starters.sim} median ${vsSleeper.starters.simMed} closer ${vsSleeper.starters.closer} | all n=${vsSleeper.all.n}: ${vsSleeper.all.sleeper} vs ${vsSleeper.all.sim}`);
+// ---- fantasy teams and matchups against what really happened
+const ftGrp = (k) => { const a = ftRows.map((r) => r[k]); return a.length ? { in80: r3(mean(a.map((d) => d.in80))), in50: r3(mean(a.map((d) => d.in50))), below10: r3(mean(a.map((d) => d.lo))), above90: r3(mean(a.map((d) => d.hi))), z: r3(Math.sqrt(mean(ftRows.map((r) => ((r.act - r[k].m) / r[k].sd) ** 2)))), sd: r3(mean(a.map((d) => d.sd))), bias: r3(mean(ftRows.map((r) => r.act - r[k].m))), miss: r3(mean(ftRows.map((r) => Math.abs(r.act - r[k].m)))), pitHist: Array.from({ length: 10 }, (_, b) => r3(mean(a.map((d) => (Math.min(9, Math.floor(d.pit * 10)) === b ? 1 : 0))))) } : null; };
+const fmB = (f) => r3(mean(fmRows.map((r) => (f(r) - r.y) ** 2)));
+const fantasy = ftRows.length ? {
+  teams: ftRows.length, starters: r3(mean(ftRows.map((r) => r.n))), slots: r3(mean(ftRows.map((r) => r.of))), sleeperMiss: r3(mean(ftRows.map((r) => Math.abs(r.act - r.sl)))), sleeperBias: r3(mean(ftRows.map((r) => r.act - r.sl))),
+  joint: ftGrp('joint'), ind: ftGrp('ind'),
+  matchups: fmRows.length ? { n: fmRows.length, brier: fmB((r) => r.p), brierInd: fmB((r) => r.pInd), brierSleeper: fmB((r) => phi(r.slDiff / r.sdd)), picked: r3(mean(fmRows.filter((r) => r.p !== 0.5).map((r) => ((r.p > 0.5) === (r.y === 1) ? 1 : 0)))), pickedSleeper: r3(mean(fmRows.filter((r) => r.slDiff !== 0).map((r) => ((r.slDiff > 0) === (r.y === 1) ? 1 : 0)))),
+    zMargin: r3(Math.sqrt(mean(fmRows.map((r) => r.z ** 2)))), zMarginInd: r3(Math.sqrt(mean(fmRows.map((r) => r.zInd ** 2)))), sdMargin: r3(mean(fmRows.map((r) => r.sdd))), sdMarginInd: r3(mean(fmRows.map((r) => r.sdi))),
+    reliability: [[0, 0.3], [0.3, 0.4], [0.4, 0.5], [0.5, 0.6], [0.6, 0.7], [0.7, 1.01]].map(([lo, hi]) => { const a = fmRows.flatMap((r) => [{ p: r.p, y: r.y }, { p: 1 - r.p, y: 1 - r.y }]).filter((r) => r.p >= lo && r.p < hi); return { lo, hi: Math.min(1, hi), n: a.length, sim: r3(mean(a.map((r) => r.p))), actual: r3(mean(a.map((r) => r.y))) }; }) } : null,
+} : null;
+const corrOut = Object.keys(corrAgg).length ? (() => {
+  const pairs = Object.entries(corrAgg).map(([k, o]) => { const [kind, a, b] = k.split(':'); return { kind, a, b, n: o.n, sim: r3(o.s / o.n), real: corrTargets ? (kind === 'opp' ? corrTargets.opp_team : corrTargets.same_team)?.[a]?.[b] ?? null : null }; });
+  const w = pairs.filter((x) => x.real != null && x.n >= 30);
+  return { pairs, rms: r3(Math.sqrt(mean(w.map((x) => (x.sim - x.real) ** 2)))), rmsSame: r3(Math.sqrt(mean(w.filter((x) => x.kind === 'same').map((x) => (x.sim - x.real) ** 2)))), rmsOpp: r3(Math.sqrt(mean(w.filter((x) => x.kind === 'opp').map((x) => (x.sim - x.real) ** 2)))), meanSame: r3(mean(w.filter((x) => x.kind === 'same').map((x) => x.sim))), realSame: r3(mean(w.filter((x) => x.kind === 'same').map((x) => x.real))), meanOpp: r3(mean(w.filter((x) => x.kind === 'opp').map((x) => x.sim))), realOpp: r3(mean(w.filter((x) => x.kind === 'opp').map((x) => x.real))) };
+})() : null;
+if (fantasy) {
+  const j = fantasy.joint, i = fantasy.ind, m = fantasy.matchups;
+  console.log(`\n== Fantasy teams == n=${fantasy.teams} (${fantasy.starters} of ${fantasy.slots} starters scored) | in 80%: ${j.in80} in 50%: ${j.in50} below/above: ${j.below10}/${j.above90} z ${j.z} sd ${j.sd} miss ${j.miss} bias ${j.bias} | players shuffled apart: in 80% ${i.in80} in 50% ${i.in50} z ${i.z} sd ${i.sd} | Sleeper miss ${fantasy.sleeperMiss} bias ${fantasy.sleeperBias}`);
+  if (m) console.log(`fantasy matchups n=${m.n}: Brier ${m.brier} (shuffled ${m.brierInd}, Sleeper sums ${m.brierSleeper}, coin 0.25) picked ${m.picked} (Sleeper ${m.pickedSleeper}) | margin z ${m.zMargin} (shuffled ${m.zMarginInd}) sd ${m.sdMargin} vs ${m.sdMarginInd}`);
+}
+if (corrOut) {
+  console.log(`player links: rms gap to real ${corrOut.rms} (same team ${corrOut.rmsSame}, opponents ${corrOut.rmsOpp}) | avg same-team sim ${corrOut.meanSame} real ${corrOut.realSame} | avg opponents sim ${corrOut.meanOpp} real ${corrOut.realOpp}`);
+  const show = [['same', 'QB1', 'WR1'], ['same', 'QB1', 'WR2'], ['same', 'QB1', 'TE1'], ['same', 'QB1', 'RB1'], ['same', 'RB1', 'RB2'], ['same', 'WR1', 'WR2'], ['same', 'RB1', 'WR1'], ['opp', 'QB1', 'QB1'], ['opp', 'QB1', 'WR1'], ['opp', 'RB1', 'RB1'], ['opp', 'WR1', 'WR1'], ['opp', 'RB1', 'QB1']];
+  console.log('  ' + show.map(([k, a, b]) => { const x = corrOut.pairs.find((q) => q.kind === k && ((q.a === a && q.b === b) || (q.a === b && q.b === a))); return x ? `${k === 'opp' ? 'vs ' : ''}${a}-${b} ${x.sim}/${x.real}` : ''; }).join(' | '));
+}
 const result = {
-  vsSleeper, winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, propW: PROPW, wHist: WH, wLine: WL,
+  tails, fantasy, corr: corrOut, vsSleeper, winners, spread, perTeamGame, perTeamGameReal, tend: TEND, equity: EQUITY, propW: PROPW, wHist: WH, wLine: WL,
   season: SEASON, from: FROM, to: TO, trials: TRIALS, k: K, at: new Date().toISOString(),
   players, props: { ...props, markets: props.markets.map((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'number' ? r3(v) : v]))), brier: r3(props.brier), leanRight: r3(props.leanRight), pOver: r3(props.pOver), near: r3(props.near) },
   games: gamesOut, availability: { n: avail.n, didNotPlay: r3(avail.dnp / Math.max(1, avail.n)), simulated: r3(avail.simSit / Math.max(1, avail.n)) },

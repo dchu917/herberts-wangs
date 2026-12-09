@@ -19,7 +19,7 @@ import { loadEvents } from './props.js';
 import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from './gamepriors.js';
 
 export const DEFAULT_TRIALS = 5000;
-const ENGINE_V = 18; // bump to drop cached runs when the engine changes
+const ENGINE_V = 19; // bump to drop cached runs when the engine changes
 const POS = new Set(['QB', 'RB', 'WR', 'TE']);
 
 /* ------------------------------------------------------------ small stats */

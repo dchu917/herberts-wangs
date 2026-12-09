@@ -122,10 +122,13 @@ export function buildVolModel(seasons, scorePts) {
   return { curve, beta, pairs: pairs.length, persistence, players };
 }
 
-// One global scale on every player's spread, set from the season backtest (tools/evals.mjs):
-// with 1.05, real scores fell inside the simulated 80% range 80.1% of the time and inside
-// the 50% range 49.9% of the time over 2,407 player-games (weeks 1-13 of 2026).
-export const SPREAD_K = 1.05;
+// One global scale on every player's spread, set from the backtest (tools/evals.mjs) over 2024-2026:
+// about 9,200 player-games and 584 fantasy lineups that were really started. With 1.0 real scores fall
+// inside the simulated 80% range 79.9% of the time (players) and 80.2% (fantasy teams), busts and booms
+// happen as often as simulated (16.2% against 16.2%, 7.7% against 7.8%), and a typical miss is 1.00
+// simulated standard deviations. The earlier 1.05 was set on 2026 alone; over three seasons it was
+// too wide in the tails (81.3% and 82.8% in the 80% range, 8.3% booms simulated against 7.8% real).
+export const SPREAD_K = 1.0;
 
 /** How much wider (or narrower) than the engine's own spread a player should be: trait nudge x global scale. */
 export const spreadMult = (model, pid, k = SPREAD_K) => (model?.players?.get(pid)?.mult ?? 1) * k;

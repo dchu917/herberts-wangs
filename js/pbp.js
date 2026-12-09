@@ -20,9 +20,13 @@ const SPIKE_T = 32; // spikes happen inside about half a minute
 // Global variance settings. Tuned offline so simulated player-to-player
 // correlations match the empirical role correlations (QB1–WR1 etc.).
 export const PARAMS = {
-  sigPassEff: 0.10,  // team passing efficiency shock (per game)
-  sigRushEff: 0.06,  // team rushing efficiency shock
-  sigGame: 0.02,     // shared game environment (both offenses)
+  // How much of a game's swing is one team's own and how much both offenses share. Moving part of it
+  // from the teams to the game (was 0.10 / 0.06 / 0.02) brought opposing players' links closer to real
+  // games (quarterback against quarterback 0.14 to 0.16, real 0.15) and improved the range score, fantasy
+  // matchup Brier and winner Brier on 2024-2026 (four seeds; see tools/evals.mjs --params).
+  sigPassEff: 0.087, // team passing efficiency shock (per game)
+  sigRushEff: 0.035, // team rushing efficiency shock
+  sigGame: 0.05,     // shared game environment (both offenses)
   sigTgt: 0.20,      // game-to-game target share noise
   sigCarry: 0.60,    // game-to-game carry share noise
   sigAcc: 0.03,      // QB accuracy shock (completion %)
