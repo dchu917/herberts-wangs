@@ -16,6 +16,7 @@ export default async function about(ctx) {
     <li><b>Injury reports</b>: dated injury tags from ESPN's team rosters, with Sleeper's tags as a fallback.</li>
     <li><b>Weather</b>: Open-Meteo's free forecast for each outdoor stadium. Only the stadium's coordinates and the game date are sent. Without a forecast, the stadium's seasonal normal is used.</li>
     <li><b>Playoffs and Analytics</b>: the Title odds and Playoff paths tabs (under Playoffs) and the Roster dependency, Weekly projections and Lineup lab tabs (under Analytics) are counted from simulated worlds (see below). Injury history is a saved snapshot of the Antigravity analytics model; it is not live, and <code>tools/sync_model.sh</code> refreshes it.</li>
+    <li><b>Penalty luck</b> (under Analytics): ESPN's public play-by-play for every finished NFL game. Only the season, week and ESPN's own game ids are sent.</li>
   </ul>
 
   <h3>Analytics</h3>
@@ -23,6 +24,7 @@ export default async function about(ctx) {
     <li><b>All-play record</b>: your record if you played every other team every week.</li>
     <li><b>Luck</b>: actual head-to-head wins minus all-play expected wins (all-play win rate × games). Positive = you won more than your scores deserved.</li>
     <li><b>Max PF / lineup efficiency</b>: the best lineup you could have started each week from your roster's actual points, using this league's slots (${S.starterSlots.join(', ')}).</li>
+    <li><b>Penalty luck</b>: every play the play-by-play records as wiped out by a flag (a completed pass, a run or a touchdown that then did not count) is priced in this league's scoring and credited to the fantasy team that started the player that week. An interception wiped by a flag counts the other way. A matchup "would have flipped" if adding every wiped play back for both sides changes the winner, which assumes the rest of the game would have gone the same way, so read it as an upper bound. <code>node tools/penalties.mjs</code> builds it, and the scheduled job reruns it when a week goes final.</li>
     <li><b>Power score</b>: 50 + 10 × (0.4·z(all-play %) + 0.3·z(points per game) + 0.3·z(last-3-week average)). 50 is league average.</li>
   </ul>
 

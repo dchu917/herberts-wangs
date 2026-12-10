@@ -30,6 +30,9 @@ h3 { font-size: 15px; margin-bottom: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .pos-t { color: #3ccf55; }
 .neg-t { color: #f07a7b; }
+.nowrap { white-space: nowrap; }
+.link-plain { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.link-plain:hover, .link-plain:focus-visible { color: var(--accent); text-decoration: underline; }
 button, select, input { font: inherit; color: inherit; }
 
 /* ---------- header ---------- */

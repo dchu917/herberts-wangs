@@ -1,5 +1,5 @@
 # Polls Sleeper every four hours. When another NFL week has gone final it reruns the season backtest
-# and commits the refreshed data/evals file, which redeploys the site.
+# and penalty luck and commits the refreshed files under data/, which redeploys the site.
 name: Poll Sleeper
 on:
   schedule:
@@ -25,7 +25,7 @@ jobs:
           path: tools/.cache
           key: sleeper-cache-${{ github.run_id }}
           restore-keys: sleeper-cache-
-      - name: Poll Sleeper and refresh the backtest if a week went final
+      - name: Poll Sleeper and refresh the precomputed data if a week went final
         run: node tools/poll.mjs
       - name: Commit refreshed data
         run: |
@@ -33,7 +33,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add data
-            git commit -m "Refresh backtest from Sleeper"
+            git commit -m "Refresh backtest and penalty luck"
             git push
           else
             echo "No data changes."
