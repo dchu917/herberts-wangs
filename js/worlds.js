@@ -196,15 +196,16 @@ export function lineupOptions(ws, rid, rank) {
     out.push(o); return o;
   };
   const base = add(cur, []); base.base = true; base.src = x.lineupSrc;
-  const diff = tools.best.map((pid, si) => (pid && pid !== cur[si] && !cur.includes(pid) ? { si, in: pid } : null)).filter(Boolean);
+  const best = tools.bestFrom(cur);
+  const diff = best.map((pid, si) => (pid && pid !== cur[si] && !cur.includes(pid) ? { si, in: pid } : null)).filter(Boolean);
   if (diff.length) {
-    const outs = cur.filter((pid) => pid && pid !== '0' && !tools.best.includes(pid));
-    const o = add(tools.best, diff.map((d, k) => ({ ...d, out: outs[k] ?? cur[d.si] }))); if (o) o.chalk = true;
+    const outs = cur.filter((pid) => pid && pid !== '0' && !best.includes(pid));
+    const o = add(best, diff.map((d, k) => ({ ...d, out: outs[k] ?? cur[d.si] }))); if (o) o.chalk = true;
   } else base.chalk = true;
   const bench = tools.pool.filter((p) => !cur.includes(p.pid) && !p.locked && p.proj >= 3);
   const singles = [];
   cur.forEach((pid, si) => {
-    if (!pid || pid === '0' || proj.get(pid)?.locked) return;
+    if (!pid || pid === '0' || tools.isLocked(pid)) return; // already played: cannot be swapped out
     const mine = proj.get(pid)?.proj || 0;
     for (const b of bench) {
       if (!tools.fits(tools.slots[si], b.pid) || b.proj < 0.45 * mine) continue;

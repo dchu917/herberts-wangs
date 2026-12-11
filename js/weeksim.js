@@ -508,7 +508,16 @@ function assemble(ctx, S, w, raw, { outside = new Map(), projBy, lockedTeams, ba
     lineupTools: (rid) => {
       const t = S.teamById.get(Number(rid)); if (!t) return null;
       const { row, roster } = rosterOf(t), off = new Set([...reserveOf(t), ...(t.taxi || [])]);
-      return { slots, fits, best: bestLineup(t, roster), score: (lineup) => evalLineup(t, row, roster, lineup),
+      // a player whose NFL game has kicked off: his score is in, so he can be neither benched nor brought in
+      const isLocked = (pid) => !backtest && !!lockedTeams.get(projBy.get(pid)?.team);
+      // the highest-projected lineup still open to the manager: locked starters stay in their slots
+      const bestFrom = (cur) => {
+        const keep = cur.map((pid) => !!pid && pid !== '0' && isLocked(pid));
+        if (!keep.some(Boolean)) return bestLineup(t, roster);
+        const free = optimalLineup(slots.filter((_, i) => !keep[i]), roster.filter((pid) => !reserveOf(t).includes(pid) && !isLocked(pid)).map((pid) => ({ id: pid, pos: ctx.players[pid]?.pos, fpos: ctx.players[pid]?.fpos, value: projBy.get(pid)?.pts || 0 }))).lineup.map((x) => x.id);
+        let k = 0; return cur.map((pid, i) => (keep[i] ? pid : free[k++]));
+      };
+      return { slots, fits, best: bestLineup(t, roster), bestFrom, isLocked, score: (lineup) => evalLineup(t, row, roster, lineup),
         pool: roster.filter((pid) => !off.has(pid) && idxOf.has(pid)).map((pid) => ({ pid, proj: projBy.get(pid)?.pts || 0, locked: !!lockedTeams.get(projBy.get(pid)?.team) })) };
     }, lineFit, props, propFit, volModel, targets, mae, posCal, corrs, real, idxOf, simMs: raw.ms,
     inj: { sit, exit, actMean, actCv, statusOf } };
