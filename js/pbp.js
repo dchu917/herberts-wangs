@@ -38,6 +38,13 @@ export const PARAMS = {
   scriptK: 0.012,    // how hard play calling leans on the score all game
   lateK: 0.5,        // strength of late-game catch-up / clock-killing play calling
   cvRecWR: 0.85, cvRecTE: 0.78, cvRecRB: 0.92, cvRush: 0.74,
+  // Weather. wxOneSided 1: a forecast only counts where it is worse than the stadium's normal (windier,
+  // colder, wetter); a calm or mild forecast leaves the normal in place. Projections already assume normal
+  // conditions, and counting calm days as a boost made outdoor players run high. With archived game-day
+  // forecasts over 2024-2026 (tools/evals.mjs --weather forecast), this beat no weather (average miss
+  // 5.473 to 5.467) and the two-way forecast (5.482). wxWind scales the wind penalties: stronger values
+  // helped windy games but did not hold up on a held-out season, so it stays 1.
+  wxWind: 1, wxOneSided: 1,
 };
 
 /* ------------------------------------------------------------------ rng */
@@ -84,9 +91,15 @@ const MONTH_WARMTH = { 8: 30, 9: 26, 10: 16, 11: 7, 12: 0, 1: -3, 2: -1 };
 export function weatherPrior(home, dateStr, forecast) {
   const st = STADIUMS[home];
   if (!st || st.dome) return { dome: true, src: 'Indoors' };
-  if (forecast) return { dome: false, temp: forecast.temp, wind: forecast.wind, precip: forecast.precip, src: 'Forecast', sdT: 4, sdW: 3.5 };
   const month = Number((dateStr || '').slice(5, 7)) || 12;
-  return { dome: false, temp: st.t + (MONTH_WARMTH[month] ?? 0), wind: st.w, precip: st.p, src: 'Seasonal normal', sdT: 9, sdW: 5 };
+  const nT = st.t + (MONTH_WARMTH[month] ?? 0);
+  if (forecast && PARAMS.wxOneSided) {
+    const windy = forecast.wind > st.w, cold = forecast.temp < nT, wet = forecast.precip > st.p;
+    if (!windy && !cold && !wet) return { dome: false, temp: nT, wind: st.w, precip: st.p, src: 'Seasonal normal (forecast is milder)', sdT: 9, sdW: 5 };
+    return { dome: false, temp: cold ? forecast.temp : nT, wind: windy ? forecast.wind : st.w, precip: wet ? forecast.precip : st.p, src: 'Forecast', sdT: cold ? 4 : 9, sdW: windy ? 3.5 : 5 };
+  }
+  if (forecast) return { dome: false, temp: forecast.temp, wind: forecast.wind, precip: forecast.precip, src: 'Forecast', sdT: 4, sdW: 3.5 };
+  return { dome: false, temp: nT, wind: st.w, precip: st.p, src: 'Seasonal normal', sdT: 9, sdW: 5 };
 }
 /** One weather draw for one simulated game. */
 export function sampleWeather(prior, R) {
@@ -246,13 +259,13 @@ export function simGame(G, R, wx, st, tc, log, fl) {
   // weather effects (none indoors or in mild conditions)
   let wCmp = 0, wYd = 1, wPass = 0, wFum = 1, wInt = 1, wFg = 0;
   if (wx) {
-    const wind = Math.max(0, wx.wind - 12);
+    const wind = Math.max(0, wx.wind - 12) * PARAMS.wxWind;
     wCmp = -0.0025 * wind - (wx.wet ? 0.02 : 0) - (wx.temp < 25 ? 0.01 : 0);
     wYd = 1 - 0.004 * wind - (wx.wet ? 0.025 : 0);
     wPass = -0.012 * wind - (wx.wet ? 0.1 : 0);
     wFum = wx.wet ? 1.35 : 1;
     wInt = 1 + 0.01 * wind;
-    wFg = 0.012 * Math.max(0, wx.wind - 10) + (wx.wet ? 0.02 : 0);
+    wFg = 0.012 * Math.max(0, wx.wind - 10) * PARAMS.wxWind + (wx.wet ? 0.02 : 0);
   }
   // per-game team draws
   const tm = [0, 1].map((ti) => {

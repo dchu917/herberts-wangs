@@ -19,7 +19,7 @@ import { loadEvents } from './props.js';
 import { W_HIST, W_LINE, W_HIST_ALONE, teamRatings, historyTarget, lineTarget, outsideTarget } from './gamepriors.js';
 
 export const DEFAULT_TRIALS = 5000;
-const ENGINE_V = 19; // bump to drop cached runs when the engine changes
+const ENGINE_V = 20; // bump to drop cached runs when the engine changes
 const POS = new Set(['QB', 'RB', 'WR', 'TE']);
 
 /* ------------------------------------------------------------ small stats */
@@ -44,6 +44,7 @@ const timed = async (url, ms = 6000) => {
 
 /* ---------------------------------------------------------------- weather */
 // Open-Meteo forecast for each outdoor stadium (only coordinates and the date are sent).
+// Returns the day's hourly forecast per game; weatherAt() then picks the hours the game is played.
 async function loadForecasts(games) {
   const out = {};
   const need = games.filter((g) => {
@@ -58,13 +59,26 @@ async function loadForecasts(games) {
     if (!Array.isArray(data)) data = [data];
     gs.forEach((g, i) => {
       const h = data[i]?.hourly; if (!h?.temperature_2m) return;
-      const win = (arr) => (arr || []).slice(13, 17).filter((x) => x != null);
-      const t = win(h.temperature_2m), w = win(h.wind_speed_10m), p = win(h.precipitation_probability);
-      if (!t.length || !w.length) return;
-      out[g.game_id] = { temp: mean(t), wind: mean(w), precip: p.length ? Math.max(...p) / 100 : 0.2 };
+      out[g.game_id] = { off: data[i].utc_offset_seconds || 0, time: h.time || [], temp: h.temperature_2m, wind: h.wind_speed_10m, precip: h.precipitation_probability };
     });
   }));
   return out;
+}
+
+// Average the four hours from kickoff (a game runs about three and a quarter). Without a kickoff
+// time, 1-4 PM local. Times in the forecast are the stadium's local time.
+function weatherAt(fc, kick) {
+  let i0 = 13;
+  const k = kick ? Date.parse(kick) : NaN;
+  if (Number.isFinite(k)) {
+    const local = new Date(k + fc.off * 1000).toISOString().slice(0, 13) + ':00';
+    const i = fc.time.indexOf(local);
+    if (i >= 0) i0 = i;
+  }
+  const win = (arr) => (arr || []).slice(i0, i0 + 4).filter((x) => x != null);
+  const t = win(fc.temp), w = win(fc.wind), p = win(fc.precip);
+  if (!t.length || !w.length) return null;
+  return { temp: mean(t), wind: mean(w), precip: p.length ? Math.max(...p) / 100 : 0.2 };
 }
 
 /* ------------------------------------------- betting market (checks only) */
@@ -232,13 +246,17 @@ export async function runWeek(ctx, S, w, { trials = DEFAULT_TRIALS, force = fals
   const simGames = gamesAll.filter((g) => backtest || !g.status || g.status === 'pre_game');
   const lockedTeams = new Map();
   if (!backtest) for (const g of gamesAll) if (g.status && g.status !== 'pre_game') { lockedTeams.set(g.home, g.status); lockedTeams.set(g.away, g.status); }
-  const [forecasts, market, volModel, actualRows, tend, equity, ratings] = await Promise.all([
+  const [fcRaw, market, volModel, actualRows, tend, equity, ratings] = await Promise.all([
     backtest ? {} : forecastsFor(simGames), loadMarket(S.season, w, backtest).catch(() => EMPTY_MARKET), loadVolModel(S, replay ? start : w).catch(() => null),
     backtest ? api.weekStats(S.season, w).catch(() => null) : null,
     loadTendencies(S.season, timed).catch(() => ({})),
     loadEquity(S, known).catch(() => null),
     loadRatings(S, known).catch(() => null),
   ]);
+  // weather over the hours each game is played, from ESPN's kickoff time
+  const kickOf = new Map((market.events || []).map((e) => [e.home, e.kick]));
+  const forecasts = {};
+  for (const g of simGames) { const fc = fcRaw[g.game_id], wx = fc && weatherAt(fc, kickOf.get(g.home)); if (wx) forecasts[g.game_id] = wx; }
   // injury tags: ESPN's are dated and fresher; Sleeper's fill in anyone ESPN's rosters do not list
   const espnToPid = matchAthletes(market.athletes, Object.values(ctx.players).filter((p) => POS.has(p.pos)));
   const espnStatus = new Map();

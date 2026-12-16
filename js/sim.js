@@ -1,4 +1,5 @@
-import { rng } from './util.js';
+import { rng, normCdf } from './util.js';
+import { CONFIG } from './config.js';
 import { weekGames } from './analytics.js';
 
 // Fixed (non-reseeding) Sleeper-style bracket templates, by seed.
@@ -86,6 +87,36 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
     return Math.max(0, d.mean + d.sd * R.normal());
   };
 
+  // ---- opponent picks (CONFIG.opponentPicks): a picker takes the opponent it is most likely to beat
+  // in that round, judged over every simulation of the round's week(s), not the one being played out.
+  const picks = !!CONFIG.opponentPicks && P === 6;
+  const winP = {};
+  const winProb = (r, a, b) => {
+    const M = (winP[r] ||= new Float32Array(N * N).fill(-1));
+    if (M[a * N + b] >= 0) return M[a * N + b];
+    const wks = roundWeeks(r), da = wks.map((w) => dists[w]?.[teams[a]]), db = wks.map((w) => dists[w]?.[teams[b]]);
+    const L = Math.min(...[...da, ...db].map((d) => d?.score?.length || 0));
+    let p = 0.5;
+    if (L > 0) {
+      let s = 0;
+      for (let k = 0; k < L; k++) { let x = 0, y = 0; for (let j = 0; j < wks.length; j++) { x += da[j].score[k]; y += db[j].score[k]; } s += x > y ? 1 : x === y ? 0.5 : 0; }
+      p = s / L;
+    } else if (da.every((d) => d?.mean != null) && db.every((d) => d?.mean != null)) {
+      const m = da.reduce((s, d) => s + d.mean, 0) - db.reduce((s, d) => s + d.mean, 0), v = [...da, ...db].reduce((s, d) => s + (d.sd || 0) ** 2, 0);
+      p = v > 0 ? normCdf(m / Math.sqrt(v)) : m > 0 ? 1 : m < 0 ? 0 : 0.5;
+    }
+    M[a * N + b] = p; M[b * N + a] = 1 - p;
+    return p;
+  };
+  // options are listed worst seed first, so an even chance goes to the worse seed
+  const choose = (r, picker, opts) => opts.reduce((best, x) => (winProb(r, picker, x) > winProb(r, picker, best) + 1e-9 ? x : best));
+  // a round already played (and not being replayed) keeps the pairings and results Sleeper recorded
+  const realRound = (r) => {
+    if (!roundWeeks(r).every((wk) => wk <= done) || !S.winners?.length) return null;
+    const ms = S.winners.filter((m) => m.r === r && (!m.p || m.p === 1) && m.w != null && m.t1 != null && m.t2 != null);
+    return ms.length ? ms : null;
+  };
+
   const seedCt = teams.map(() => new Float64Array(N));
   const pickCt = teams.map(() => new Float64Array(N));
   const po = new Float64Array(N), bye = new Float64Array(N), fin = new Float64Array(N), champ = new Float64Array(N), winsSum = new Float64Array(N);
@@ -152,7 +183,26 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
     };
     const elim = new Array(N).fill(0);
     let champion = null, runnerUp = null;
-    for (const m of [...bracket].sort((a, b) => a.r - b.r || a.m - b.m)) {
+    if (picks) {
+      const play = (r, a, b) => {
+        let sa = 0, sb = 0;
+        for (const wk of roundWeeks(r)) { sa += draw(wk, teams[a]); sb += draw(wk, teams[b]); }
+        const w = sa === sb ? (seedOf[a] < seedOf[b] ? a : b) : sa > sb ? a : b;
+        return { a, b, w, l: w === a ? b : a };
+      };
+      const round = (r, made) => {
+        const real = realRound(r);
+        const ms = real ? real.map((m) => ({ a: idx.get(m.t1), b: idx.get(m.t2), w: idx.get(m.w), l: idx.get(m.l) })) : made().map(([a, b]) => play(r, a, b));
+        for (const m of ms) { if (!elim[m.l]) elim[m.l] = r; worlds.opp[r][t * N + m.a] = m.b; worlds.opp[r][t * N + m.b] = m.a; }
+        return ms;
+      };
+      const sd = (k) => order[k - 1];
+      const qf = round(1, () => { const p = choose(1, sd(3), [sd(6), sd(5)]); return [[sd(3), p], [sd(4), p === sd(6) ? sd(5) : sd(6)]]; });
+      const qw = qf.map((m) => m.w).sort((x, y) => seedOf[y] - seedOf[x]);
+      const sf = round(2, () => { const p = choose(2, sd(1), qw); return [[sd(1), p], [sd(2), qw.find((x) => x !== p)]]; });
+      const [f] = round(3, () => [[sf[0].w, sf[1].w]]);
+      champion = f.w; runnerUp = f.l;
+    } else for (const m of [...bracket].sort((a, b) => a.r - b.r || a.m - b.m)) {
       const a = sideTeam(m.t1), b = sideTeam(m.t2);
       if (a == null || b == null) continue;
       let w, l;
@@ -177,7 +227,9 @@ export function simulate(S, A, dists, { trials = 20000, seed = 20261208, mode = 
     [...nonPo, ...poTeams].forEach((ti, k) => { pickCt[ti][k]++; });
   }
 
-  const out = { trials, teams, mode, chained, replay, from: done, worlds, rounds, simmedWeeks: simmed, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket, byes, P, byRid: {} };
+  const out = { trials, teams, mode, chained, replay, from: done, worlds, rounds, simmedWeeks: simmed, firstWeek: firstW, regWeeks, seasonDone, usedSleeperBracket: !!useSleeperBracket && !picks, picks, byes, P, byRid: {} };
+  // each round's head-to-head win chances, for showing who a picker would take (worst seed first on a tie)
+  if (picks) out.winP = Object.fromEntries(rounds.map(({ r }) => [r, Array.from({ length: N }, (_, a) => Array.from({ length: N }, (_, b) => (a === b ? 0.5 : winProb(r, a, b))))]));
   teams.forEach((rid, i) => {
     out.byRid[rid] = {
       seed: Array.from(seedCt[i], (x) => x / trials),

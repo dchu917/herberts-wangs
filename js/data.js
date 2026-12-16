@@ -91,7 +91,14 @@ async function loadSeasonUncached(id) {
   const weeks = range(1, lastWeek);
   const mlist = await Promise.all(weeks.map((w) => api.matchups(id, w).catch(() => [])));
   const matchups = {};
-  weeks.forEach((w, i) => { matchups[w] = mlist[i] || []; });
+  // CONFIG.ruledOut: players who sit out from a given week on, even if Sleeper still lists them
+  const ruledOut = complete ? [] : (CONFIG.ruledOut || []).filter((o) => String(o.season) === String(league.season));
+  const outFrom = new Map(ruledOut.map((o) => [String(o.pid), o.from]));
+  const isOut = (pid, w) => outFrom.has(String(pid)) && w >= outFrom.get(String(pid));
+  weeks.forEach((w, i) => {
+    const ms = mlist[i] || [];
+    matchups[w] = !outFrom.size || w <= completed ? ms : ms.map((m) => ({ ...m, players: (m.players || []).filter((x) => !isOut(x, w)), starters: (m.starters || []).map((x) => (isOut(x, w) ? '0' : x)) }));
+  });
 
   let winners = [], losers = [];
   if (complete || (curWeek && curWeek >= pws) || completed >= regEnd) {
@@ -99,6 +106,9 @@ async function loadSeasonUncached(id) {
   }
 
   const teams = rosters.map((r) => teamFromRoster(r, users));
+  // the current roster drops a ruled-out player once his first missed week has not been played yet
+  const nextWeek = completed + 1;
+  if (isCurrent) for (const t of teams) for (const k of ['players', 'starters']) t[k] = t[k].filter((x) => !isOut(x, nextWeek));
   const teamById = new Map(teams.map((t) => [t.rid, t]));
   const standings = [...teams].sort((a, b) => (b.wins + b.ties / 2) - (a.wins + a.ties / 2) || b.fpts - a.fpts);
   standings.forEach((t, i) => { t.rank = i + 1; });
@@ -108,7 +118,7 @@ async function loadSeasonUncached(id) {
     settings: s, scoring: league.scoring_settings || {}, slots: league.roster_positions || [],
     starterSlots: (league.roster_positions || []).filter((x) => x !== 'BN'),
     medianGame: !!s.league_average_match,
-    users, rosters, teams, teamById, standings,
+    users, rosters, teams, teamById, standings, ruledOut,
     matchups, weeks, regEnd, pws, lastWeek, nPlayoff, completed, curWeek, isCurrent, complete, state,
     winners: winners || [], losers: losers || [],
   };

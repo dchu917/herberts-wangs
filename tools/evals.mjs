@@ -17,7 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { runSim, MARKETS, marketDist } from '../js/simcore.js';
-import { TC, NTC, PARAMS as ENGINE_PARAMS } from '../js/pbp.js';
+import { TC, NTC, PARAMS as ENGINE_PARAMS, STADIUMS } from '../js/pbp.js';
 import { tendencyUrl, parseByTeam, goTendencies } from '../js/tendencies.js';
 import { buildEquity, applyEquity, EQUITY_W } from '../js/equity.js';
 import { buildVolModel, targetCv, spreadMult, outProb, SPREAD_K } from '../js/volatility.js';
@@ -83,6 +83,27 @@ const EQUITY = Number(arg('equity', EQUITY_W));
 const PROPW = Number(arg('props', PROP_W));
 // --minproj: only players Sleeper projects for at least this many points are scored (default 5). --dumprecs file: every scored player-week.
 const MINPROJ = Number(arg('minproj', 5));
+// --weather none|forecast: replay with no forecast (stadium normals, the default) or with Open-Meteo's archived
+// game-day forecast over the four hours from kickoff, as the site uses for upcoming games.
+const WEATHER = arg('weather', 'none');
+async function pastForecasts(games, events) {
+  const out = {}, kick = new Map(events.map((e) => [e.home, e.kick]));
+  const need = games.filter((g) => STADIUMS[g.home] && !STADIUMS[g.home].dome && g.date);
+  const byDate = {}; for (const g of need) (byDate[g.date] ||= []).push(g);
+  for (const [date, gs] of Object.entries(byDate)) {
+    let d = await cached(`https://historical-forecast-api.open-meteo.com/v1/forecast?latitude=${gs.map((g) => STADIUMS[g.home].lat).join(',')}&longitude=${gs.map((g) => STADIUMS[g.home].lon).join(',')}&hourly=temperature_2m,precipitation_probability,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&start_date=${date}&end_date=${date}`);
+    if (!d) continue; if (!Array.isArray(d)) d = [d];
+    gs.forEach((g, i) => {
+      const h = d[i]?.hourly; if (!h?.temperature_2m) return;
+      let i0 = 13; const k = Date.parse(kick.get(g.home) || '');
+      if (Number.isFinite(k)) { const j = h.time.indexOf(new Date(k + (d[i].utc_offset_seconds || 0) * 1000).toISOString().slice(0, 13) + ':00'); if (j >= 0) i0 = j; }
+      const win = (a) => (a || []).slice(i0, i0 + 4).filter((x) => x != null);
+      const t = win(h.temperature_2m), w = win(h.wind_speed_10m), pp = win(h.precipitation_probability);
+      if (t.length && w.length) out[g.id] = { temp: mean(t), wind: mean(w), precip: pp.length ? Math.max(...pp) / 100 : 0.2 };
+    });
+  }
+  return out;
+}
 // --params sigGame=0.05,sigPassEff=0.09: try other engine settings without editing js/pbp.js
 for (const kv of String(arg('params', '')).split(',').filter(Boolean)) { const [k, v] = kv.split('='); if (!(k in ENGINE_PARAMS)) throw new Error(`unknown engine setting ${k}`); ENGINE_PARAMS[k] = Number(v); }
 // Sleeper's projection against the simulation as a single-number prediction: every player Sleeper projected for at least this
@@ -120,6 +141,7 @@ for (let w = FROM; w <= TO; w++) {
     const o = outsideTarget(R ? historyTarget(R, g.home, g.away) : null, WL ? lineTarget(evHome.get(g.home)) : null, { wHist: WH, wLine: WL, wHistAlone: WHA });
     return { id: g.game_id, home: g.home, away: g.away, date: g.date, vegas: o?.pts || null, vegasW: o?.w ?? null, hist: o?.hist || null };
   });
+  const forecasts = WEATHER === 'forecast' ? await pastForecasts(games, market.events) : {};
   const espnToPid = matchAthletes(market.athletes, sleeperPlayers);
   const eqW = EQUITY ? equityFor(w) : null;
   const propLines = PROPW ? linesByPlayer(market.props, espnToPid) : null;
@@ -132,7 +154,7 @@ for (let w = FROM; w <= TO; w++) {
       return { pid: r.player_id, pos, name: `${r.player.first_name} ${r.player.last_name}`, team: r.team, s: r.stats || {}, cvT: kind === 'curve' ? targetCv(model, pos, pts, r.player_id, Number(kk) || 1) : 0,
         vol: kind === 'site' ? spreadMult(model, r.player_id, k) : kind === 'wide' ? k : 1, out: outProb(pos, null, 0, { known: true }) };
     });
-    const out = runSim({ games, rows: applyProps(applyEquity(rows, eqW, { weight: EQUITY }), propLines, { weight: PROPW }), scoring, tend, forecasts: {}, trials: TRIALS, seed: 1000 + w * 7919 + Number(arg('seed', 0)) * 104729, vegasW: 0 });
+    const out = runSim({ games, rows: applyProps(applyEquity(rows, eqW, { weight: EQUITY }), propLines, { weight: PROPW }), scoring, tend, forecasts, trials: TRIALS, seed: 1000 + w * 7919 + Number(arg('seed', 0)) * 104729, vegasW: 0 });
     const N = out.trials;
     out.players.forEach((p, i) => {
       const sp = sleeperPts.get(p.pid) ?? p.projPts;
@@ -148,8 +170,8 @@ for (let w = FROM; w <= TO; w++) {
       const share = (f) => { let c = 0; for (const x of v) if (f(x)) c++; return c / v.length; };
       const m = mean(v), sdv = Math.sqrt(mean(v.map((x) => (x - m) ** 2)));
       if (variant === MAIN && sp >= VS_MIN) vsRecs.push({ w, pos: p.pos, proj: sp, act, m, med: q(0.5) });
-      if (scored) recs[variant].push({ w, pid: p.pid, name: p.name, pos: p.pos, team: p.team, hasProp: !!propLines?.get(p.pid), proj: sp, act, pit: (below + same / 2) / v.length,
-        tail: { zero: [share((x) => x <= 1), act <= 1 ? 1 : 0], bust: [share((x) => x <= 0.35 * sp), act <= 0.35 * sp ? 1 : 0], boom: [share((x) => x >= 2 * sp), act >= 2 * sp ? 1 : 0], big: [share((x) => x >= 25), act >= 25 ? 1 : 0] }, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
+      if (scored) recs[variant].push({ wx: forecasts[games.find((g) => g.home === p.team || g.away === p.team)?.id] || null, w, pid: p.pid, name: p.name, pos: p.pos, team: p.team, hasProp: !!propLines?.get(p.pid), proj: sp, act, pit: (below + same / 2) / v.length,
+        tail: { zero: [share((x) => x <= 1), act <= 1 ? 1 : 0], bust: [share((x) => x <= 0.35 * sp), act <= 0.35 * sp ? 1 : 0], boom: [share((x) => x >= 2 * sp), act >= 2 * sp ? 1 : 0], big: [share((x) => x >= 25), act >= 25 ? 1 : 0] }, q: [0.1, 0.25, 0.5, 0.75, 0.9].map(q), ge: [5, 10, 15, 20, 25].map((T) => share((x) => x >= T)), m, sd: sdv, mult: model.players.get(p.pid)?.mult ?? 1 });
     });
     if (variant !== MAIN) continue;
     const idxOf = new Map(); out.players.forEach((p, i) => { if (p.pid) idxOf.set(p.pid, i); });
